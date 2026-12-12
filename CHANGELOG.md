@@ -1,3 +1,9 @@
+# [1.21.0](https://github.com/adpNature/EWControl/compare/v1.20.0...v1.21.0) (2026-12-12)
+
+### Features
+
+- añade dimensiones, subrecetas y visibilidad condicional a la receta base (spec 27) ([6a0264f](https://github.com/adpNature/EWControl/commit/6a0264fd3651b8b12f5123f631e68eac212d95f5))
+
 # [1.20.0](https://github.com/adpNature/EWControl/compare/v1.19.0...v1.20.0) (2026-11-14)
 
 ### Features
