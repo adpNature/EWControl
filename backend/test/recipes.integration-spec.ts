@@ -116,6 +116,7 @@ describe('Recetas (integration)', () => {
       actorEmail: 'operador@ewcontrol.local',
       title: 'Programación A',
       values,
+      subrecipes: [],
     });
     const second = await create.execute({
       machineId,
@@ -124,9 +125,17 @@ describe('Recetas (integration)', () => {
       title: 'Bobina B',
       description: 'Cliente Norte',
       values,
+      subrecipes: [],
     });
     await expect(
-      create.execute({ machineId, requester, actorEmail: 'x', title: 'programacion a', values }),
+      create.execute({
+        machineId,
+        requester,
+        actorEmail: 'x',
+        title: 'programacion a',
+        values,
+        subrecipes: [],
+      }),
     ).rejects.toBeInstanceOf(RecipeTitleTakenError);
 
     const list = app.get(ListRecipesUseCase);
@@ -163,6 +172,7 @@ describe('Recetas (integration)', () => {
       actorEmail: 'demo@ewcontrol.local',
       title: 'Programación A2',
       values,
+      subrecipes: [],
       version: 1,
     });
     expect(edited).toMatchObject({ version: 2, updatedByEmail: 'demo@ewcontrol.local' });
@@ -174,6 +184,7 @@ describe('Recetas (integration)', () => {
         actorEmail: 'otro@ewcontrol.local',
         title: 'Pisada',
         values,
+        subrecipes: [],
         version: 1,
       }),
     ).rejects.toBeInstanceOf(RecipeModifiedError);
@@ -198,7 +209,10 @@ describe('Recetas (integration)', () => {
     const incomplete = await app
       .get(GetRecipeUseCase)
       .execute({ machineId, recipeId: first.id, requester });
-    expect(incomplete).toMatchObject({ isComplete: false, missingVariables: ['rVelocidad'] });
+    expect(incomplete).toMatchObject({
+      isComplete: false,
+      missingVariables: [{ path: [], signalVariableName: 'rVelocidad' }],
+    });
     await expect(
       activate.execute({ machineId, recipeId: first.id, requester, actorEmail: 'op' }),
     ).rejects.toBeInstanceOf(RecipeIncompleteError);

@@ -86,10 +86,11 @@ Si una spec no tiene parte de frontend (por ejemplo, funcionalidad de fundación
 | [24-conexion-opc-ua-estable.md](24-conexion-opc-ua-estable.md)                               | Conexión OPC UA estable: suscribir solo las variables de las Signals, MonitoredItems por lotes, freno de reconexiones y cierre limpio de sesiones                                         | Sí                        | No (solo backend)       |
 | [25-recetas.md](25-recetas.md)                                                               | Recetas (CRUD + buscador): plantillas con un valor obligatorio para cada variable de «Programación para la receta», duplicar y marca «Activa». Sin comunicación con el PLC                | Sí                        | Sí                      |
 | [26-receta-base.md](26-receta-base.md)                                                       | Receta base por Machine: qué variables aparecen o tienen valor fijo, nombre/unidad/rango/opciones de cada una y disposición del formulario de recetas en una cuadrícula de filas y anchos | Sí                        | Sí                      |
+| [27-dimensiones-subrecetas.md](27-dimensiones-subrecetas.md)                                 | Dimensiones y subrecetas en la receta base: variables de bucle que repiten una dimensión (bobinados, capas), condiciones de visibilidad y valor cuando la variable está oculta            | Sí                        | Sí                      |
 
 ## Pendientes
 
-Specs identificadas pero aún no redactadas — numeración tentativa, correlativa a partir de `27`.
+Specs identificadas pero aún no redactadas — numeración tentativa, correlativa a partir de `28`.
 
-- Carga de recetas en la máquina: escribir en el PLC la receta activa (valores editables de la receta + valores fijos de la receta base, sin las variables ocultas), con las variables de notificación (`xCmd…`) de «Comandos para la gestión de los datos de la receta» — continuación de [25-recetas.md](25-recetas.md) y [26-receta-base.md](26-receta-base.md).
+- Carga de recetas en la máquina: escribir en el PLC la receta activa (`effectiveValues` de [27-dimensiones-subrecetas.md](27-dimensiones-subrecetas.md): dimensión 1 y cada subreceta por orden, porque el PLC tiene un único juego de variables de bobinado), con las variables de notificación (`xCmd…`) de «Comandos para la gestión de los datos de la receta» — continuación de [25-recetas.md](25-recetas.md), [26-receta-base.md](26-receta-base.md) y [27-dimensiones-subrecetas.md](27-dimensiones-subrecetas.md).
 - Modalidad remota de OPC UA (Data Provider en el edge → Backend en la nube, mTLS, buffer local) — continuación de [18-integracion-opc-ua.md](18-integracion-opc-ua.md).

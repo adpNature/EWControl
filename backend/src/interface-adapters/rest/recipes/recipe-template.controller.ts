@@ -1,10 +1,11 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Put } from '@nestjs/common';
+import type { ConditionGroup } from '../../../entities/recipe-conditions.vo';
 import type {
   RecipeLayoutItem,
   RecipeTemplateContent,
   RecipeVariableConfig,
-  TemplateImpact,
 } from '../../../entities/recipe-template.vo';
+import type { TemplateImpact } from '../../../entities/recipe-tree.vo';
 import {
   GetRecipeTemplateUseCase,
   PreviewRecipeTemplateImpactUseCase,
@@ -16,6 +17,7 @@ import { currentUser } from '../../auth-guard/current-user.decorator';
 import { CONFIGURATION_ROLES, roles } from '../../auth-guard/roles.decorator';
 import { runRecipeWork } from './recipe.controller';
 import {
+  type ConditionGroupDto,
   type RecipeLayoutItemDto,
   RecipeTemplateContentDto,
   type RecipeVariableConfigDto,
@@ -23,7 +25,7 @@ import {
 } from './recipe-template.dto';
 
 /**
- * docs/specs/26-receta-base.md, sección "Contrato". Solo `AdminCliente` y
+ * docs/specs/26-receta-base.md y docs/specs/27-dimensiones-subrecetas.md, sección "Contrato". Solo `AdminCliente` y
  * `SuperAdmin`: el `Operador` usa el resultado en el formulario de recetas pero
  * no ve ni edita la receta base.
  */
@@ -88,12 +90,21 @@ function requesterOf(user: CurrentUser) {
 /**
  * Normaliza el body al contenido del dominio: textos recortados (en blanco =
  * sin configurar), campos ausentes como `null` y cada elemento de la
- * disposición solo con los campos de su tipo.
+ * disposición solo con los campos de su tipo. Sin grupos de condiciones (o con
+ * una lista vacía) la variable se ve siempre (spec 27).
  */
 export function toTemplateContent(dto: RecipeTemplateContentDto): RecipeTemplateContent {
   return {
     variables: dto.variables.map(toVariableConfig),
-    layout: { rows: dto.layout.rows.map((row) => ({ items: row.items.map(toLayoutItem) })) },
+    dimensions: (dto.dimensions ?? []).map((dimension) => ({
+      number: dimension.number,
+      name: dimension.name.trim(),
+      titleVariable: textOrNull(dimension.titleVariable),
+    })),
+    layouts: dto.layouts.map((layout) => ({
+      dimension: layout.dimension,
+      rows: layout.rows.map((row) => ({ items: row.items.map(toLayoutItem) })),
+    })),
   };
 }
 
@@ -120,7 +131,26 @@ function toVariableConfig(dto: RecipeVariableConfigDto): RecipeVariableConfig {
       : null,
     defaultValue: dto.defaultValue ?? null,
     fixedValue: dto.fixedValue ?? null,
+    dimension: dto.dimension ?? 1,
+    repeatsDimension: dto.repeatsDimension ?? false,
+    conditionGroups: toConditionGroups(dto.conditionGroups),
+    valueWhenHidden: dto.valueWhenHidden ?? null,
   };
+}
+
+function toConditionGroups(
+  groups: ConditionGroupDto[] | null | undefined,
+): ConditionGroup[] | null {
+  if (!groups || groups.length === 0) {
+    return null;
+  }
+  return groups.map((group) => ({
+    conditions: group.conditions.map(({ signalVariableName, operator, value }) => ({
+      signalVariableName,
+      operator,
+      value,
+    })),
+  }));
 }
 
 function toLayoutItem(dto: RecipeLayoutItemDto): RecipeLayoutItem {

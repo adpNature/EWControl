@@ -3,6 +3,11 @@
     @for (toast of politeToasts(); track toast.id) {
       <div class="toast" [class]="'toast--' + toast.type">
         <p class="toast__message">{{ toast.message }}</p>
+        @if (toast.action) {
+          <button type="button" class="toast__action" (click)="runAction(toast.id)">
+            {{ toast.action.label }}
+          </button>
+        }
         <button
           type="button"
           class="toast__close"
@@ -18,6 +23,11 @@
     @for (toast of assertiveToasts(); track toast.id) {
       <div class="toast" [class]="'toast--' + toast.type">
         <p class="toast__message">{{ toast.message }}</p>
+        @if (toast.action) {
+          <button type="button" class="toast__action" (click)="runAction(toast.id)">
+            {{ toast.action.label }}
+          </button>
+        }
         <button
           type="button"
           class="toast__close"

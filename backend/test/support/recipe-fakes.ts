@@ -1,7 +1,10 @@
 import { vi } from 'vitest';
 import type { OpcUaConnectionConfig } from '../../src/entities/connection-config.vo';
 import type { RecipeTemplate } from '../../src/entities/recipe-template.entity';
-import type { RecipeVariableConfig } from '../../src/entities/recipe-template.vo';
+import {
+  blankVariableConfig,
+  type RecipeVariableConfig,
+} from '../../src/entities/recipe-template.vo';
 import type { Recipe } from '../../src/entities/recipe.entity';
 import { ProviderType } from '../../src/entities/provider-type.enum';
 import { UserRole } from '../../src/entities/user-role.enum';
@@ -91,6 +94,7 @@ export const RECIPE: Recipe = {
   description: null,
   searchKey: 'bobina 120',
   values: VALUES,
+  subrecipes: [],
   isActivated: false,
   activatedAt: null,
   activatedByEmail: null,
@@ -107,23 +111,7 @@ export function templateConfig(
   mode: RecipeVariableConfig['mode'],
   extra: Partial<RecipeVariableConfig> = {},
 ): RecipeVariableConfig {
-  return {
-    signalVariableName,
-    mode,
-    label: null,
-    helpText: null,
-    unit: null,
-    decimals: null,
-    min: null,
-    max: null,
-    minLength: null,
-    maxLength: null,
-    booleanLabels: null,
-    options: null,
-    defaultValue: null,
-    fixedValue: null,
-    ...extra,
-  };
+  return { ...blankVariableConfig(signalVariableName, mode), ...extra };
 }
 
 /** Receta base guardada: `rEspiras` editable y `xSentidoCabezal` fija y oculta. */
@@ -135,9 +123,13 @@ export const TEMPLATE: RecipeTemplate = {
     templateConfig('rEspiras', 'EDITABLE', { label: 'Espiras', max: 500 }),
     templateConfig('xSentidoCabezal', 'FIXED_HIDDEN', { fixedValue: true }),
   ],
-  layout: {
-    rows: [{ items: [{ type: 'VARIABLE', span: 6, signalVariableName: 'rEspiras' }] }],
-  },
+  dimensions: [],
+  layouts: [
+    {
+      dimension: 1,
+      rows: [{ items: [{ type: 'VARIABLE', span: 6, signalVariableName: 'rEspiras' }] }],
+    },
+  ],
   version: 2,
   createdAt: NOW,
   updatedAt: NOW,

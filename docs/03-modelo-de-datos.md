@@ -1455,7 +1455,8 @@ Implementada en [docs/specs/25-recetas.md](specs/25-recetas.md). Una **Recipe** 
 
 - Pertenece a una Machine (y hereda su Company); se borra físicamente.
 - `title` único en la Machine sin distinguir mayúsculas ni tildes; `description` opcional.
-- `values`: un valor por variable **editable** de la receta base (spec 26), validado contra su `dataType` y sus reglas efectivas.
+- `values`: un valor por variable **editable** de la dimensión 1 de la receta base (spec 26), validado contra su `dataType` y sus reglas efectivas.
+- `subrecipes`: árbol JSONB `[{ values, subrecipes }]` con los valores de las dimensiones repetidas ([docs/specs/27-dimensiones-subrecetas.md](specs/27-dimensiones-subrecetas.md)); `[]` en las recetas sin dimensiones.
 - `isActivated` (con quién y cuándo): marca sin efecto sobre la máquina.
 - `version`: sube en cada edición, para detectar ediciones simultáneas.
 
@@ -1463,13 +1464,15 @@ Implementada en [docs/specs/25-recetas.md](specs/25-recetas.md). Una **Recipe** 
 
 ### Reglas del Dominio
 
-**Regla 1.** Al crear o editar una receta, todas las variables editables de la receta base tienen un valor válido, y no hay valores de otras variables.
+**Regla 1.** Al crear o editar una receta, todas las variables editables visibles de cada nivel tienen un valor válido, no hay valores de otras variables y cada nivel tiene tantas subrecetas como pide su variable de bucle (como mucho 500 en total). Las condiciones de un nivel miran sus propios valores y los de sus antecesores, nunca los de una subreceta hermana.
 
 **Regla 2.** Si después cambian las variables de receta o la receta base, la receta queda incompleta (valores que faltan o que ya no valen), pero no se pierde. Una receta incompleta no se puede activar. Los valores de variables que han dejado de ser editables no la dejan incompleta: se ignoran y desaparecen al volver a guardarla.
 
 **Regla 3.** Como mucho hay una receta activa por Machine.
 
 **Regla 4.** Una receta nunca genera lecturas ni escrituras en el PLC, ni puntos en el histórico.
+
+**Regla 5.** Los valores de variables ocultas por sus condiciones no se guardan; a la máquina llega en su lugar el `valueWhenHidden` de la receta base.
 
 ---
 
@@ -1485,20 +1488,24 @@ Implementada en [docs/specs/26-receta-base.md](specs/26-receta-base.md). La **Re
 
 - Pertenece a una Machine (como mucho una por Machine); la gestionan `AdminCliente` y `SuperAdmin`.
 - `variables`: el modo de cada variable de receta (`EDITABLE`, `FIXED_VISIBLE`, `FIXED_HIDDEN`, `HIDDEN`) y sus ajustes.
-- `layout`: filas de como mucho 12 columnas con títulos, textos, huecos y variables.
+- `variables` también lleva, por variable, su `dimension` (1 a 4), si es la variable de bucle de su dimensión (`repeatsDimension`), sus `conditionGroups` de visibilidad y su `valueWhenHidden` ([docs/specs/27-dimensiones-subrecetas.md](specs/27-dimensiones-subrecetas.md)).
+- `dimensions`: nombre y variable de título de cada dimensión repetida (2 a 4).
+- `layouts`: una disposición por dimensión, con filas de como mucho 12 columnas con títulos, textos, huecos y variables.
 - `version`: sube en cada guardado, para detectar ediciones simultáneas.
 
 ---
 
 ### Reglas del Dominio
 
-**Regla 1.** Cada variable editable o fija visible aparece exactamente una vez en la disposición; las ocultas no aparecen.
+**Regla 1.** Cada variable editable o fija visible aparece exactamente una vez en la disposición de su dimensión; las ocultas no aparecen.
 
 **Regla 2.** Un valor fijo se guarda solo en la receta base y cumple el tipo y los límites del mapeo. Lo que llegaría a la máquina con una receta son sus valores editables más los valores fijos de la receta base; las variables ocultas no llegan.
 
 **Regla 3.** Las variables de receta nuevas cuentan como ocultas hasta que se configuran, así que no dejan ninguna receta incompleta.
 
-**Regla 4.** Si un valor fijo deja de ser válido, no se puede activar ninguna receta de la Machine hasta corregirlo. El resto de ajustes que dejan de valer se ignoran.
+**Regla 4.** Si un valor fijo deja de ser válido, no se puede activar ninguna receta de la Machine hasta corregirlo. Lo mismo con una variable de bucle, un `valueWhenHidden` o una estructura de dimensiones que dejan de valer. El resto de ajustes que dejan de valer se ignoran; si una condición deja de valer, se ignoran todos los grupos de condiciones de esa variable.
+
+**Regla 5.** Las dimensiones son consecutivas desde la 1, y existe la dimensión N+1 si y solo si la N tiene una variable de bucle (entera, de 1 a 50). Una condición solo puede mirar variables visibles de la misma dimensión o de una anterior, y sin ciclos.
 
 ---
 

@@ -48,4 +48,17 @@ describe('ToastService', () => {
 
     expect(service.toasts()).toHaveLength(0);
   });
+
+  it('un toast con acción dura más y su acción se ejecuta una vez y lo cierra', () => {
+    const run = vi.fn();
+    const id = service.show({ type: 'info', message: 'Hecho', action: { label: 'Deshacer', run } });
+
+    vi.advanceTimersByTime(9000);
+    expect(service.toasts()).toHaveLength(1);
+
+    service.runAction(id);
+    service.runAction(id);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(service.toasts()).toHaveLength(0);
+  });
 });

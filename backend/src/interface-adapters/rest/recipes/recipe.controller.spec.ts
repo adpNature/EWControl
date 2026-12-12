@@ -78,6 +78,12 @@ describe('RecipeController (docs/specs/25-recetas.md)', () => {
       {
         title: 'Bobina',
         values: [{ signalVariableName: 'rEspiras', value: 3, extra: 1 } as never],
+        subrecipes: [
+          {
+            values: [{ signalVariableName: 'rTope', value: 1, extra: 2 } as never],
+            subrecipes: [{ values: [{ signalVariableName: 'rCapa', value: 2 }] }],
+          },
+        ],
       },
       USER,
     );
@@ -89,6 +95,12 @@ describe('RecipeController (docs/specs/25-recetas.md)', () => {
       title: 'Bobina',
       description: null,
       values: [{ signalVariableName: 'rEspiras', value: 3 }],
+      subrecipes: [
+        {
+          values: [{ signalVariableName: 'rTope', value: 1 }],
+          subrecipes: [{ values: [{ signalVariableName: 'rCapa', value: 2 }], subrecipes: [] }],
+        },
+      ],
     });
   });
 
@@ -103,7 +115,12 @@ describe('RecipeController (docs/specs/25-recetas.md)', () => {
     );
 
     expect(useCases.update.execute).toHaveBeenCalledWith(
-      expect.objectContaining({ recipeId: 'recipe-1', version: 4, description: 'd' }),
+      expect.objectContaining({
+        recipeId: 'recipe-1',
+        version: 4,
+        description: 'd',
+        subrecipes: [],
+      }),
     );
   });
 

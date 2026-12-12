@@ -1,10 +1,16 @@
 import { RecipeTemplateVariable, RecipeVariableConfig } from '../entities/recipe-template.model';
 import {
+  DimensionRows,
   EditorRow,
   addItem,
   applicableConfig,
   changeMode,
+  conditionCandidatesFor,
+  cycleText,
   dataTypeLabel,
+  dimensionCounts,
+  dimensionText,
+  formDimensions,
   impactMessage,
   layoutErrorCount,
   mapServerIssues,
@@ -17,9 +23,11 @@ import {
   previewVariableSet,
   removeItem,
   removeVariable,
+  repeatVariables,
   rowWidth,
   spanLabel,
   staleConfigMessage,
+  syncPlacement,
   templateErrorMessage,
   templateIssueMessage,
   toEditorRows,
@@ -27,8 +35,10 @@ import {
   toTemplateRequest,
   transferItem,
   updateItem,
+  usedDimensions,
   validateTemplateDraft,
   variableErrorCount,
+  withDimensionDefaults,
 } from './recipe-template-rules';
 
 function config(overrides: Partial<RecipeVariableConfig> = {}): RecipeVariableConfig {
@@ -46,6 +56,10 @@ function config(overrides: Partial<RecipeVariableConfig> = {}): RecipeVariableCo
     options: null,
     defaultValue: null,
     fixedValue: null,
+    dimension: 1,
+    repeatsDimension: false,
+    conditionGroups: null,
+    valueWhenHidden: null,
     ...overrides,
   };
 }
@@ -80,6 +94,11 @@ function rows(...spans: { name: string; span: number }[][]): EditorRow[] {
       })),
     })),
   });
+}
+
+/** Filas de la dimensión 1. */
+function d1(editorRows: EditorRow[]): DimensionRows {
+  return { [1]: editorRows };
 }
 
 function names(editorRows: EditorRow[]): string[][] {
@@ -285,7 +304,7 @@ describe('recipe-template-rules (docs/specs/26-receta-base.md)', () => {
           }),
           variable('xSentido', 'Boolean', { mode: 'HIDDEN', label: 'Sentido' }),
         ],
-        rows([{ name: 'rEspiras', span: 12 }]),
+        d1(rows([{ name: 'rEspiras', span: 12 }])),
       );
       expect(request.variables[0]).toMatchObject({
         signalVariableName: 'rEspiras',
@@ -295,7 +314,9 @@ describe('recipe-template-rules (docs/specs/26-receta-base.md)', () => {
         fixedValue: null,
       });
       expect(request.variables[1]).toMatchObject({ mode: 'HIDDEN', label: null });
-      expect(request.layout.rows).toHaveLength(1);
+      expect(request.layouts).toHaveLength(1);
+      expect(request.layouts[0].rows).toHaveLength(1);
+      expect(request.dimensions).toEqual([]);
     });
 
     it('la vista previa solo trae las visibles y cuenta las ocultas', () => {
@@ -305,7 +326,7 @@ describe('recipe-template-rules (docs/specs/26-receta-base.md)', () => {
           variable('b', 'Float', { mode: 'FIXED_HIDDEN', fixedValue: 1 }),
           variable('c', 'Float', { mode: 'HIDDEN' }),
         ],
-        rows([{ name: 'a', span: 12 }]),
+        d1(rows([{ name: 'a', span: 12 }])),
       );
       expect(preview.variables.map((entry) => entry.signalVariableName)).toEqual(['a']);
       expect(preview.hiddenCount).toBe(2);
@@ -313,7 +334,7 @@ describe('recipe-template-rules (docs/specs/26-receta-base.md)', () => {
   });
 
   describe('validateTemplateDraft', () => {
-    const layout = (...names: string[]) => rows(names.map((name) => ({ name, span: 4 })));
+    const layout = (...names: string[]) => d1(rows(names.map((name) => ({ name, span: 4 }))));
 
     it('una receta base correcta no tiene errores', () => {
       const errors = validateTemplateDraft(
@@ -410,11 +431,11 @@ describe('recipe-template-rules (docs/specs/26-receta-base.md)', () => {
       ];
       const errors = validateTemplateDraft(
         [variable('a', 'Float'), variable('b', 'Float'), variable('c', 'Float', { label: 'Ce' })],
-        editor,
+        d1(editor),
       );
       expect(errors.rows[editor[0].uid]).toMatch(/más del 100 %/);
       expect(errors.items[editor[1].items[0].uid]).toBe('Escribe el título.');
-      expect(errors.layout).toEqual(['Falta colocar «Ce».']);
+      expect(errors.layout).toEqual(['Falta colocar «Ce» en la receta.']);
       expect(layoutErrorCount(errors)).toBe(3);
     });
   });
@@ -437,13 +458,13 @@ describe('recipe-template-rules (docs/specs/26-receta-base.md)', () => {
           { reason: 'TOO_MANY_ROWS' },
           { row: 9, reason: 'EMPTY_ROW' },
         ],
-        editor,
+        d1(editor),
       );
       expect(errors.variables['a'].max).toBe('Fuera de los límites del mapeo.');
       expect(errors.variables['b'].label).toBe('Falta configurar esta variable.');
       expect(errors.rows[editor[1].uid]).toBe('Esta fila ocupa más del 100 %.');
       expect(errors.items[editor[0].items[0].uid]).toBe('Escribe el texto.');
-      expect(errors.layout).toEqual(['Falta colocar «c».', 'Revisa este ajuste.', 'Fila vacía.']);
+      expect(errors.layout).toEqual(['Falta colocar «c».', 'Demasiadas filas.', 'Fila vacía.']);
     });
 
     it('explica cada problema', () => {
@@ -500,6 +521,311 @@ describe('recipe-template-rules (docs/specs/26-receta-base.md)', () => {
       ).toMatch(/Otra persona/);
       expect(templateErrorMessage({ status: 500, code: 'X', message: '' })).toBe(
         'No se ha podido completar la operación.',
+      );
+    });
+  });
+});
+
+describe('recipe-template-rules (docs/specs/27-dimensiones-subrecetas.md)', () => {
+  const bobinados = (overrides: Partial<RecipeVariableConfig> = {}) =>
+    variable('iNumBobinados', 'Int16', { min: 1, max: 10, repeatsDimension: true, ...overrides });
+  const tipo = variable('iTipo', 'Int16', {
+    options: [
+      { value: 0, label: 'A' },
+      { value: 2, label: 'C' },
+    ],
+  });
+  const espiras = (overrides: Partial<RecipeVariableConfig> = {}) =>
+    variable('rEspiras', 'Float', {
+      dimension: 2,
+      conditionGroups: [
+        { conditions: [{ signalVariableName: 'iTipo', operator: 'EQUALS', value: 2 }] },
+      ],
+      valueWhenHidden: 0,
+      ...overrides,
+    });
+  const place = (...names: string[]) => rows(names.map((name) => ({ name, span: 4 })));
+
+  describe('dimensiones', () => {
+    it('rellena los campos nuevos en respuestas antiguas', () => {
+      const old = variable('a', 'Float');
+      const { dimension, repeatsDimension, conditionGroups, valueWhenHidden, ...rest } = old.config;
+      void [dimension, repeatsDimension, conditionGroups, valueWhenHidden];
+      const filled = withDimensionDefaults({
+        ...old,
+        config: rest as RecipeVariableConfig,
+      });
+      expect(filled.config).toMatchObject({
+        dimension: 1,
+        repeatsDimension: false,
+        conditionGroups: null,
+        valueWhenHidden: null,
+      });
+    });
+
+    it('el bucle solo aplica a enteros visibles y sin condiciones no hay valor cuando está oculta', () => {
+      expect(applicableConfig('Float', config({ repeatsDimension: true })).repeatsDimension).toBe(
+        false,
+      );
+      expect(
+        applicableConfig('Int16', config({ mode: 'HIDDEN', repeatsDimension: true }))
+          .repeatsDimension,
+      ).toBe(false);
+      const empty = applicableConfig(
+        'Float',
+        config({ conditionGroups: [{ conditions: [] }], valueWhenHidden: 3 }),
+      );
+      expect(empty).toMatchObject({ conditionGroups: null, valueWhenHidden: null });
+    });
+
+    it('cuenta las dimensiones usadas, sus variables y su bucle', () => {
+      const variables = [
+        bobinados(),
+        tipo,
+        espiras(),
+        variable('rOculta', 'Float', { dimension: 3, mode: 'HIDDEN' }),
+      ];
+      expect(usedDimensions(variables)).toEqual([1, 2]);
+      expect([...dimensionCounts(variables).entries()]).toEqual([
+        [1, 2],
+        [2, 1],
+        [3, 1],
+      ]);
+      expect([...repeatVariables(variables).entries()]).toEqual([[1, 'iNumBobinados']]);
+      expect(dimensionText(1, {})).toBe('la receta');
+      expect(dimensionText(2, { [2]: { name: 'Bobinado', titleVariable: null } })).toBe(
+        'Dimensión 2 · Bobinado',
+      );
+      expect(dimensionText(3, {})).toBe('Dimensión 3');
+    });
+
+    it('al cambiar de dimensión o de visibilidad mueve la variable de cuadrícula', () => {
+      const before = variable('rEspiras', 'Float');
+      const layout = { [1]: place('rEspiras', 'rOtra') };
+      const moved = syncPlacement(layout, before, variable('rEspiras', 'Float', { dimension: 2 }));
+      expect(names(moved[1])).toEqual([['rOtra']]);
+      expect(names(moved[2])).toEqual([['rEspiras']]);
+
+      const hidden = syncPlacement(
+        layout,
+        before,
+        variable('rEspiras', 'Float', { mode: 'HIDDEN' }),
+      );
+      expect(names(hidden[1])).toEqual([['rOtra']]);
+
+      const same = syncPlacement(layout, before, variable('rEspiras', 'Float', { label: 'x' }));
+      expect(same).toBe(layout);
+    });
+
+    it('la petición lleva el nombre y la variable de título de cada dimensión repetida', () => {
+      const request = toTemplateRequest(
+        [bobinados(), tipo, espiras(), variable('sNombre', 'String', { dimension: 2 })],
+        { [1]: place('iNumBobinados', 'iTipo'), [2]: place('rEspiras', 'sNombre'), [3]: [] },
+        { [2]: { name: ' Bobinado ', titleVariable: 'sNombre' } },
+      );
+      expect(request.dimensions).toEqual([
+        { number: 2, name: 'Bobinado', titleVariable: 'sNombre' },
+      ]);
+      expect(request.layouts.map((layout) => layout.dimension)).toEqual([1, 2]);
+      expect(request.variables[2]).toMatchObject({ dimension: 2, valueWhenHidden: 0 });
+    });
+
+    it('la vista previa recibe las dimensiones con su bucle y su nombre', () => {
+      const variables = [bobinados(), tipo, espiras()];
+      expect(formDimensions(variables, {})).toEqual([
+        { number: 1, name: null, titleVariable: null, repeatVariable: 'iNumBobinados' },
+        { number: 2, name: 'Dimensión 2', titleVariable: null, repeatVariable: null },
+      ]);
+      const preview = previewVariableSet(variables, { [1]: place('iNumBobinados', 'iTipo') });
+      expect(preview.dimensions?.[0].repeatVariable).toBe('iNumBobinados');
+    });
+
+    it('las condiciones solo pueden mirar variables visibles de su dimensión o anteriores', () => {
+      const variables = [
+        bobinados(),
+        tipo,
+        variable('xOculta', 'Boolean', { mode: 'HIDDEN' }),
+        espiras(),
+        variable('rTope', 'Float', { dimension: 2 }),
+      ];
+      expect(
+        conditionCandidatesFor(variables, variables[1]).map((entry) => entry.signalVariableName),
+      ).toEqual(['iNumBobinados']);
+      expect(
+        conditionCandidatesFor(variables, variables[3]).map((entry) => entry.signalVariableName),
+      ).toEqual(['iNumBobinados', 'iTipo', 'rTope']);
+      expect(cycleText(['iTipo', 'rEspiras', 'iTipo'], variables)).toBe('iTipo → rEspiras → iTipo');
+    });
+  });
+
+  describe('validateTemplateDraft', () => {
+    it('una receta base con bucle, subreceta y condición es válida', () => {
+      const errors = validateTemplateDraft(
+        [bobinados(), tipo, espiras()],
+        { [1]: place('iNumBobinados', 'iTipo'), [2]: place('rEspiras') },
+        { [2]: { name: 'Bobinado', titleVariable: null } },
+      );
+      expect(variableErrorCount(errors) + layoutErrorCount(errors)).toBe(0);
+    });
+
+    it('el bucle necesita rango de 1 a 50, una sola variable y una dimensión siguiente con variables', () => {
+      const errors = validateTemplateDraft(
+        [
+          bobinados({ min: null, max: null }),
+          variable('iOtro', 'Int16', { min: 1, max: 5, repeatsDimension: true }),
+          variable('iFijo', 'Int16', {
+            dimension: 2,
+            mode: 'FIXED_VISIBLE',
+            fixedValue: 99,
+            repeatsDimension: true,
+          }),
+        ],
+        { [1]: place('iNumBobinados', 'iOtro'), [2]: place('iFijo') },
+      );
+      expect(errors.variables['iNumBobinados'].repeatsDimension).toBe(
+        'Pon un mínimo y un máximo entre 1 y 50.',
+      );
+      expect(errors.variables['iOtro'].repeatsDimension).toBe(
+        'Ya repite la dimensión 2: «iNumBobinados».',
+      );
+      expect(errors.variables['iFijo'].repeatsDimension).toBe(
+        'El valor fijo de un bucle debe estar entre 1 y 50.',
+      );
+    });
+
+    it('una dimensión sin bucle en la anterior y un bucle sin variables en la siguiente se señalan', () => {
+      const errors = validateTemplateDraft(
+        [variable('iNum', 'Int16', { min: 1, max: 5, repeatsDimension: true, dimension: 2 })],
+        { [1]: [], [2]: place('iNum') },
+      );
+      expect(errors.variables['iNum'].dimension).toMatch(
+        /La dimensión 1 no tiene variable de bucle/,
+      );
+      expect(errors.variables['iNum'].repeatsDimension).toBe(
+        'La dimensión 3 no tiene ninguna variable visible.',
+      );
+    });
+
+    it('marca la condición concreta que mira a una dimensión posterior o a una oculta', () => {
+      const errors = validateTemplateDraft(
+        [
+          bobinados(),
+          variable('xOculta', 'Boolean', { mode: 'HIDDEN' }),
+          variable('rVel', 'Float', {
+            conditionGroups: [
+              {
+                conditions: [
+                  { signalVariableName: 'rTope', operator: 'GT', value: 1 },
+                  { signalVariableName: 'xOculta', operator: 'EQUALS', value: true },
+                ],
+              },
+            ],
+            valueWhenHidden: 0,
+          }),
+          variable('rTope', 'Float', { dimension: 2 }),
+        ],
+        { [1]: place('iNumBobinados', 'rVel'), [2]: place('rTope') },
+      );
+      expect(errors.conditions['rVel']).toEqual({
+        ['0.0']: 'Esa variable está en una dimensión posterior.',
+        ['0.1']: 'Esa variable no se ve en el formulario: elige una editable o fija y visible.',
+      });
+      expect(errors.variables['rVel'].conditionGroups).toBe('Revisa las condiciones marcadas.');
+    });
+
+    it('señala los ciclos y exige el valor cuando está oculta', () => {
+      const errors = validateTemplateDraft(
+        [
+          variable('xA', 'Boolean', {
+            conditionGroups: [
+              { conditions: [{ signalVariableName: 'xB', operator: 'EQUALS', value: true }] },
+            ],
+            valueWhenHidden: false,
+          }),
+          variable('xB', 'Boolean', {
+            conditionGroups: [
+              { conditions: [{ signalVariableName: 'xA', operator: 'EQUALS', value: true }] },
+            ],
+          }),
+        ],
+        { [1]: place('xA', 'xB') },
+      );
+      expect(errors.variables['xA'].conditionGroups).toMatch(
+        /^Esta condición crea un ciclo: x[AB] → x[AB] → x[AB]\.$/,
+      );
+      expect(errors.variables['xB'].valueWhenHidden).toBe(
+        'Con condiciones, este valor es obligatorio.',
+      );
+    });
+
+    it('valida el nombre y la variable de título de cada dimensión, y la cuadrícula de cada una', () => {
+      const editor = { [1]: place('iNumBobinados', 'iTipo', 'rEspiras'), [2]: [] };
+      const errors = validateTemplateDraft([bobinados(), tipo, espiras()], editor, {
+        [2]: { name: ' ', titleVariable: 'rEspiras' },
+      });
+      expect(errors.dimensions[2]).toEqual([
+        'Escribe el nombre de la subreceta.',
+        'La variable para el título debe ser visible, de esta dimensión y sin condiciones.',
+      ]);
+      expect(errors.items[editor[1][0].items[2].uid]).toBe('Esta variable está en otra dimensión.');
+      expect(errors.layout).toEqual(['Falta colocar «rEspiras» en Dimensión 2.']);
+      expect(layoutErrorCount(errors)).toBe(4);
+    });
+  });
+
+  describe('errores del Backend', () => {
+    it('reparte condiciones, ciclos, bucles y dimensiones', () => {
+      const editor = { [1]: place('a'), [2]: place('b') };
+      const errors = mapServerIssues(
+        [
+          {
+            signalVariableName: 'b',
+            field: 'conditionGroups',
+            reason: 'INVALID_CONDITION',
+            group: 1,
+            condition: 0,
+            conditionReason: 'LATER_DIMENSION',
+          },
+          { signalVariableName: 'a', reason: 'CONDITION_CYCLE', cycle: ['a', 'b', 'a'] },
+          {
+            signalVariableName: 'a',
+            field: 'repeatsDimension',
+            reason: 'INVALID_REPEAT_VARIABLE',
+            repeatReason: 'RANGE_REQUIRED',
+          },
+          { dimension: 2, reason: 'DIMENSION_NAME_REQUIRED' },
+          { dimension: 2, row: 0, reason: 'ROW_TOO_WIDE' },
+        ],
+        editor,
+      );
+      expect(errors.conditions['b']).toEqual({
+        ['1.0']: 'Esa variable está en una dimensión posterior.',
+      });
+      expect(errors.variables['a']).toEqual({
+        conditionGroups: 'Esta condición crea un ciclo: a → b → a.',
+        repeatsDimension: 'Pon un mínimo y un máximo entre 1 y 50.',
+      });
+      expect(errors.dimensions[2]).toEqual(['Escribe el nombre de la subreceta.']);
+      expect(errors.rows[editor[2][0].uid]).toBe('Esta fila ocupa más del 100 %.');
+    });
+
+    it('explica la configuración guardada que ya no vale', () => {
+      expect(
+        staleConfigMessage({
+          signalVariableName: 'rEspiras',
+          field: 'conditionGroups',
+          reason: 'INVALID_CONDITION',
+        }),
+      ).toMatch(/Se ignoran todas y la variable se ve siempre/);
+      expect(
+        staleConfigMessage({
+          signalVariableName: 'iNum',
+          field: 'repeatsDimension',
+          reason: 'INVALID_REPEAT_VARIABLE',
+        }),
+      ).toBe('iNum: la variable de bucle ya no vale. Corrígelo para poder activar recetas.');
+      expect(templateIssueMessage({ reason: 'CONDITION_CYCLE' })).toBe(
+        'Las condiciones forman un ciclo.',
       );
     });
   });

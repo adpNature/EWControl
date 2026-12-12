@@ -1,0 +1,171 @@
+<section class="bulk-bar" aria-labelledby="bulk-bar-title">
+  <div class="bulk-bar__header">
+    <h2 class="bulk-bar__title" id="bulk-bar-title" aria-live="polite">{{ countText }}</h2>
+    <button type="button" class="bulk-bar__link" (click)="clearSelection.emit()">
+      Quitar selección
+    </button>
+  </div>
+
+  <div class="bulk-bar__tabs">
+    <button
+      type="button"
+      class="bulk-bar__tab"
+      aria-controls="bulk-bar-panel"
+      [attr.aria-expanded]="panel() === 'dimension'"
+      (click)="togglePanel('dimension')"
+    >
+      Dimensión
+    </button>
+    <button
+      type="button"
+      class="bulk-bar__tab"
+      aria-controls="bulk-bar-panel"
+      [attr.aria-expanded]="panel() === 'mode'"
+      (click)="togglePanel('mode')"
+    >
+      Modo
+    </button>
+    <button
+      type="button"
+      class="bulk-bar__tab"
+      aria-controls="bulk-bar-panel"
+      [attr.aria-expanded]="panel() === 'conditions'"
+      (click)="togglePanel('conditions')"
+    >
+      Condiciones
+    </button>
+    <button
+      type="button"
+      class="bulk-bar__tab"
+      aria-controls="bulk-bar-panel"
+      [attr.aria-expanded]="panel() === 'whenHidden'"
+      (click)="togglePanel('whenHidden')"
+    >
+      Valor cuando está oculta
+    </button>
+  </div>
+
+  @if (panel(); as open) {
+    <div class="bulk-bar__panel" id="bulk-bar-panel">
+      @switch (open) {
+        @case ('dimension') {
+          <div class="bulk-bar__row">
+            <div class="form-field">
+              <label class="form-label" for="bulk-dimension">Pasar las seleccionadas a</label>
+              <select class="form-input" id="bulk-dimension" (change)="onDimension($event)">
+                @for (number of dimensionNumbers; track number) {
+                  <option [value]="number" [selected]="number === dimension()">
+                    {{ dimensionOption(number) }}
+                  </option>
+                }
+              </select>
+            </div>
+            <button type="button" class="btn-primary" (click)="applyDimension()">Aplicar</button>
+          </div>
+        }
+        @case ('mode') {
+          <div class="bulk-bar__row">
+            <div class="form-field">
+              <label class="form-label" for="bulk-mode">Modo de las seleccionadas</label>
+              <select class="form-input" id="bulk-mode" (change)="onMode($event)">
+                @for (option of modeOptions; track option.mode) {
+                  <option [value]="option.mode" [selected]="option.mode === mode()">
+                    {{ option.label }}
+                  </option>
+                }
+              </select>
+            </div>
+            <button type="button" class="btn-primary" (click)="applyMode()">Aplicar</button>
+          </div>
+        }
+        @case ('conditions') {
+          <app-recipe-condition-editor
+            legend="Condiciones para las seleccionadas"
+            idPrefix="bulk-conditions"
+            [groups]="groups()"
+            [candidates]="conditionCandidates"
+            [variables]="variables"
+            [candidateNotes]="candidateNotes"
+            (groupsChange)="groups.set($event)"
+          />
+          <div class="bulk-bar__actions">
+            <button
+              type="button"
+              class="btn-secondary"
+              [disabled]="!canAddCondition"
+              [attr.aria-describedby]="hasDraft && !canAddCondition ? 'bulk-add-hint' : null"
+              (click)="addCondition()"
+            >
+              Añadir condición a todas
+            </button>
+            <button
+              type="button"
+              class="btn-secondary"
+              [disabled]="!hasDraft"
+              (click)="addAlternative()"
+            >
+              Añadir alternativa a todas
+            </button>
+            <button
+              type="button"
+              class="btn-secondary"
+              [disabled]="!hasDraft"
+              (click)="replaceConditions()"
+            >
+              Sustituir condiciones
+            </button>
+            <button type="button" class="btn-secondary" (click)="clearConditions()">
+              Quitar condiciones
+            </button>
+          </div>
+          @if (hasDraft && !canAddCondition) {
+            <p class="text-muted" id="bulk-add-hint">
+              «Añadir condición a todas» une con «y»: deja una sola alternativa para usarlo.
+            </p>
+          }
+        }
+        @case ('whenHidden') {
+          <fieldset class="bulk-bar__choices">
+            <legend class="form-label">Valor cuando está oculta</legend>
+            <label class="bulk-bar__choice">
+              <input
+                type="radio"
+                name="bulk-when-hidden"
+                [checked]="whenHiddenKind() === 'DEFAULT'"
+                (change)="onWhenHiddenKind('DEFAULT')"
+              />
+              Usar el valor por defecto de cada una
+            </label>
+            <label class="bulk-bar__choice">
+              <input
+                type="radio"
+                name="bulk-when-hidden"
+                [disabled]="commonType === null"
+                [checked]="whenHiddenKind() === 'VALUE'"
+                (change)="onWhenHiddenKind('VALUE')"
+              />
+              Un valor común
+              @if (commonType === null) {
+                <span class="text-muted">(solo si todas son del mismo tipo)</span>
+              }
+            </label>
+          </fieldset>
+          @if (whenHiddenKind() === 'VALUE' && commonVariable; as rules) {
+            <app-recipe-value-field
+              idPrefix="bulk-when-hidden-value"
+              [variable]="rules"
+              [value]="commonValue()"
+              [hideTechnicalName]="true"
+              (valueChange)="commonValue.set($event)"
+            />
+          }
+          <div class="bulk-bar__actions">
+            <button type="button" class="btn-primary" (click)="applyWhenHidden()">Aplicar</button>
+          </div>
+        }
+      }
+    </div>
+  }
+
+  <p class="bulk-bar__summary" aria-live="polite">{{ summary() }}</p>
+</section>

@@ -1,6 +1,7 @@
 import { Component, EventEmitter, Input, Output, signal } from '@angular/core';
 import { RecipeValueFieldComponent } from '../../../recipes/components/recipe-value-field/recipe-value-field.component';
 import {
+  ConditionGroup,
   RecipeConfigField,
   RecipeOption,
   RecipeTemplateVariable,
@@ -9,7 +10,11 @@ import {
 } from '../../../recipes/entities/recipe-template.model';
 import { RecipeValue, RecipeVariable } from '../../../recipes/entities/recipe.model';
 import {
+  DIMENSION_NUMBERS,
   FieldErrors,
+  MAX_DIMENSIONS,
+  MAX_REPEAT_COUNT,
+  MIN_REPEAT_COUNT,
   MODE_OPTIONS,
   changeMode,
   dataTypeLabel,
@@ -18,18 +23,21 @@ import {
   isVisibleMode,
   previewVariable,
 } from '../../../recipes/use-cases/recipe-template-rules';
+import { RecipeConditionEditorComponent } from '../recipe-condition-editor/recipe-condition-editor.component';
 
 /**
  * Una variable en la pestaña «Variables» de la receta base
- * (docs/specs/26-receta-base.md): selector de modo, valor fijo cuando aplica y,
- * desplegados, solo los ajustes que aplican a su tipo y modo. Tiene estado
+ * (docs/specs/26-receta-base.md): casilla de selección, selector de modo y de
+ * dimensión, valor fijo cuando aplica y, desplegados, solo los ajustes que
+ * aplican a su tipo y modo: entre ellos la variable de bucle, «Mostrar solo
+ * si…» y «Valor cuando está oculta» (docs/specs/27-dimensiones-subrecetas.md). Tiene estado
  * (desplegada o no) y comportamiento, así que es un componente (regla 12.4).
  * No guarda nada: emite la variable cambiada y la página decide.
  */
 @Component({
   selector: 'app-recipe-template-variable-row',
   standalone: true,
-  imports: [RecipeValueFieldComponent],
+  imports: [RecipeValueFieldComponent, RecipeConditionEditorComponent],
   templateUrl: './recipe-template-variable-row.component.html',
   styleUrl: './recipe-template-variable-row.component.scss',
 })
@@ -37,10 +45,24 @@ export class RecipeTemplateVariableRowComponent {
   @Input({ required: true }) variable!: RecipeTemplateVariable;
   /** Errores de esta variable, ya decididos por la página (solo cuando deben mostrarse). */
   @Input() errors: FieldErrors | undefined;
+  /** Errores de cada condición (`grupo.condición`), ya decididos por la página. */
+  @Input() conditionErrors: Readonly<Record<string, string>> | undefined;
+  /** Variables que pueden usar sus condiciones. */
+  @Input() candidates: RecipeTemplateVariable[] = [];
+  /** Todas las variables de la receta base, para nombrar las de las condiciones. */
+  @Input() allVariables: RecipeTemplateVariable[] = [];
+  /** Nombre de cada dimensión para el selector («Bobinado»). */
+  @Input() dimensionNames: Readonly<Record<number, string>> = {};
+  @Input() selected = false;
 
   @Output() variableChange = new EventEmitter<RecipeTemplateVariable>();
+  /** Casilla de selección pulsada; con Mayúsculas, la página selecciona el rango. */
+  @Output() selectionToggle = new EventEmitter<{ shiftKey: boolean }>();
 
   readonly modeOptions = MODE_OPTIONS;
+  readonly dimensionNumbers = DIMENSION_NUMBERS;
+  readonly minRepeat = MIN_REPEAT_COUNT;
+  readonly maxRepeat = MAX_REPEAT_COUNT;
   readonly expanded = signal(false);
 
   get name(): string {
@@ -72,12 +94,41 @@ export class RecipeTemplateVariableRowComponent {
     return this.isVisible;
   }
 
+  get conditionErrorCount(): number {
+    return Object.keys(this.conditionErrors ?? {}).length;
+  }
+
   get errorCount(): number {
-    return Object.keys(this.errors ?? {}).length;
+    return Object.keys(this.errors ?? {}).length + this.conditionErrorCount;
   }
 
   get settingsErrorCount(): number {
-    return Object.keys(this.errors ?? {}).filter((field) => field !== 'fixedValue').length;
+    return (
+      Object.keys(this.errors ?? {}).filter(
+        (field) => field !== 'fixedValue' && field !== 'dimension',
+      ).length + this.conditionErrorCount
+    );
+  }
+
+  get dimension(): number {
+    return this.config.dimension;
+  }
+
+  /** La dimensión 4 no tiene siguiente: no puede ser variable de bucle. */
+  get canRepeat(): boolean {
+    return this.applies('repeatsDimension') && this.dimension < MAX_DIMENSIONS;
+  }
+
+  get hasConditions(): boolean {
+    return (this.config.conditionGroups?.length ?? 0) > 0;
+  }
+
+  dimensionOption(dimension: number): string {
+    if (dimension === 1) {
+      return '1 · Receta';
+    }
+    const name = this.dimensionNames[dimension]?.trim();
+    return name ? `${dimension} · ${name}` : `${dimension}`;
   }
 
   get mappingText(): string | null {
@@ -108,6 +159,10 @@ export class RecipeTemplateVariableRowComponent {
     return ids.length > 0 ? ids.join(' ') : null;
   }
 
+  onSelect(event: MouseEvent): void {
+    this.selectionToggle.emit({ shiftKey: event.shiftKey });
+  }
+
   toggleExpanded(): void {
     this.expanded.update((value) => !value);
   }
@@ -126,6 +181,32 @@ export class RecipeTemplateVariableRowComponent {
     });
   }
 
+  onDimension(event: Event): void {
+    const dimension = Number((event.target as HTMLSelectElement).value);
+    if (dimension !== this.dimension) {
+      this.update({ dimension });
+    }
+  }
+
+  onRepeats(event: Event): void {
+    this.update({ repeatsDimension: (event.target as HTMLInputElement).checked });
+  }
+
+  /** Con condiciones nuevas, «Valor cuando está oculta» empieza con el valor por defecto. */
+  onConditions(groups: ConditionGroup[] | null): void {
+    const fixed = this.config.mode === 'FIXED_VISIBLE' ? this.config.fixedValue : null;
+    this.update({
+      conditionGroups: groups,
+      valueWhenHidden: groups
+        ? (this.config.valueWhenHidden ?? this.config.defaultValue ?? fixed)
+        : null,
+    });
+  }
+
+  onValueWhenHidden(value: RecipeValue | null): void {
+    this.update({ valueWhenHidden: value });
+  }
+
   onText(field: 'label' | 'helpText' | 'unit', event: Event): void {
     const value = (event.target as HTMLInputElement).value;
     this.update({ [field]: value === '' ? null : value });
@@ -137,12 +218,17 @@ export class RecipeTemplateVariableRowComponent {
   }
 
   /** Control de valor (por defecto o fijo) con las reglas efectivas de la variable. */
-  valueVariable(kind: 'default' | 'fixed'): RecipeVariable {
+  valueVariable(kind: 'default' | 'fixed' | 'hidden'): RecipeVariable {
     const rules = previewVariable(this.variable);
+    const labels = {
+      default: 'Valor por defecto (opcional)',
+      fixed: 'Valor fijo',
+      hidden: 'Valor cuando está oculta',
+    };
     return {
       ...rules,
       mode: 'EDITABLE',
-      label: kind === 'fixed' ? 'Valor fijo' : 'Valor por defecto (opcional)',
+      label: labels[kind],
       helpText: null,
       comment: null,
       defaultValue: null,

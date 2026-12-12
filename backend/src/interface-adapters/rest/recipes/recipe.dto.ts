@@ -47,7 +47,57 @@ export class RecipeValueDto {
   value: RecipeValue;
 }
 
-/** Body de `POST /api/v1/machines/:machineId/recipes` (docs/specs/25-recetas.md). */
+const MAX_SUBRECIPES_PER_LEVEL = 50;
+
+/**
+ * Subrecetas de la dimensión 4 (docs/specs/27-dimensiones-subrecetas.md): la
+ * última, así que no admite más subrecetas. La profundidad la limitan los propios
+ * tipos (niveles 2, 3 y 4), no una recursión sin fondo.
+ */
+export class SubrecipeLevel4Dto {
+  @IsArray()
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => RecipeValueDto)
+  values: RecipeValueDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(0)
+  subrecipes?: never[];
+}
+
+export class SubrecipeLevel3Dto {
+  @IsArray()
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => RecipeValueDto)
+  values: RecipeValueDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_SUBRECIPES_PER_LEVEL)
+  @ValidateNested({ each: true })
+  @Type(() => SubrecipeLevel4Dto)
+  subrecipes?: SubrecipeLevel4Dto[];
+}
+
+export class SubrecipeLevel2Dto {
+  @IsArray()
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => RecipeValueDto)
+  values: RecipeValueDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_SUBRECIPES_PER_LEVEL)
+  @ValidateNested({ each: true })
+  @Type(() => SubrecipeLevel3Dto)
+  subrecipes?: SubrecipeLevel3Dto[];
+}
+
+/** Body de `POST /api/v1/machines/:machineId/recipes` (docs/specs/25-recetas.md y 27). */
 export class CreateRecipeDto {
   @IsString()
   @Matches(/\S/, { message: 'title no puede estar vacío.' })
@@ -64,6 +114,14 @@ export class CreateRecipeDto {
   @ValidateNested({ each: true })
   @Type(() => RecipeValueDto)
   values: RecipeValueDto[];
+
+  /** Subrecetas de la dimensión 2 (spec 27); sin bucles se puede omitir. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_SUBRECIPES_PER_LEVEL)
+  @ValidateNested({ each: true })
+  @Type(() => SubrecipeLevel2Dto)
+  subrecipes?: SubrecipeLevel2Dto[];
 }
 
 /** Body de `PUT .../recipes/:recipeId`: el contenido completo y la `version` que se leyó. */

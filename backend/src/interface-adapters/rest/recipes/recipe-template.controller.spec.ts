@@ -40,19 +40,46 @@ const DTO: RecipeTemplateContentDto = {
       ],
       defaultValue: 0,
     },
+    {
+      signalVariableName: 'rTope',
+      mode: 'EDITABLE',
+      dimension: 2,
+      conditionGroups: [
+        {
+          conditions: [
+            { signalVariableName: 'iModo', operator: 'IN', value: [1], extra: 1 } as never,
+          ],
+        },
+      ],
+      valueWhenHidden: 0,
+    },
+    {
+      signalVariableName: 'iBobinados',
+      mode: 'EDITABLE',
+      repeatsDimension: true,
+      conditionGroups: [],
+    },
   ],
-  layout: {
-    rows: [
-      { items: [{ type: 'TITLE', span: 12, text: '  Bobinado ', signalVariableName: 'x' }] },
-      {
-        items: [
-          { type: 'VARIABLE', span: 6, signalVariableName: 'rEspiras', text: 'x' },
-          { type: 'SPACER', span: 6, text: 'x' },
-        ],
-      },
-      { items: [{ type: 'VARIABLE', span: 12 }] },
-    ],
-  },
+  dimensions: [
+    { number: 2, name: '  Bobinado ', titleVariable: '  ' },
+    { number: 3, name: 'Capa', titleVariable: 'sCapa' },
+  ],
+  layouts: [
+    {
+      dimension: 1,
+      rows: [
+        { items: [{ type: 'TITLE', span: 12, text: '  Bobinado ', signalVariableName: 'x' }] },
+        {
+          items: [
+            { type: 'VARIABLE', span: 6, signalVariableName: 'rEspiras', text: 'x' },
+            { type: 'SPACER', span: 6, text: 'x' },
+          ],
+        },
+        { items: [{ type: 'VARIABLE', span: 12 }] },
+      ],
+    },
+    { dimension: 2, rows: [] },
+  ],
 };
 
 function createController() {
@@ -117,6 +144,10 @@ describe('RecipeTemplateController (docs/specs/26-receta-base.md)', () => {
 });
 
 describe('toTemplateContent', () => {
+  it('sin dimensiones en el body no hay ninguna', () => {
+    expect(toTemplateContent({ ...DTO, dimensions: undefined }).dimensions).toEqual([]);
+  });
+
   it('recorta textos, deja en null lo vacío o ausente y limpia cada elemento según su tipo', () => {
     const content = toTemplateContent(DTO);
 
@@ -135,6 +166,10 @@ describe('toTemplateContent', () => {
       options: null,
       defaultValue: null,
       fixedValue: null,
+      dimension: 1,
+      repeatsDimension: false,
+      conditionGroups: null,
+      valueWhenHidden: null,
     });
     expect(content.variables[1]).toMatchObject({
       booleanLabels: { falseLabel: 'Horario', trueLabel: 'Antihorario' },
@@ -147,7 +182,20 @@ describe('toTemplateContent', () => {
       ],
       defaultValue: 0,
     });
-    expect(content.layout.rows).toEqual([
+    expect(content.variables[3]).toMatchObject({
+      dimension: 2,
+      conditionGroups: [
+        { conditions: [{ signalVariableName: 'iModo', operator: 'IN', value: [1] }] },
+      ],
+      valueWhenHidden: 0,
+    });
+    expect(content.variables[4]).toMatchObject({ repeatsDimension: true, conditionGroups: null });
+    expect(content.dimensions).toEqual([
+      { number: 2, name: 'Bobinado', titleVariable: null },
+      { number: 3, name: 'Capa', titleVariable: 'sCapa' },
+    ]);
+    expect(content.layouts.map((layout) => layout.dimension)).toEqual([1, 2]);
+    expect(content.layouts[0].rows).toEqual([
       { items: [{ type: 'TITLE', span: 12, text: 'Bobinado' }] },
       {
         items: [

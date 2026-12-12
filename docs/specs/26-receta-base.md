@@ -1,5 +1,7 @@
 # Spec: Receta base (qué se ve, valores fijos, rangos y disposición del formulario de recetas)
 
+> [27-dimensiones-subrecetas.md](27-dimensiones-subrecetas.md) amplía esta spec con dimensiones (subrecetas repetidas por una variable de bucle), condiciones de visibilidad y el valor que se usa cuando una variable está oculta. Sustituye `layout` por `layouts` (una disposición por dimensión) y convierte `effectiveValues` en un árbol.
+
 ## Contexto
 
 La spec [25-recetas.md](25-recetas.md) creó las recetas: una plantilla con **un valor obligatorio para cada variable** de la categoría «Programación para la receta» (53 variables), mostradas en una lista en el orden de la GVL. En la práctica:

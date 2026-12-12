@@ -1,0 +1,57 @@
+<nav class="subrecipe-pager" [attr.aria-label]="navLabel">
+  <button
+    type="button"
+    class="subrecipe-pager__step"
+    [disabled]="current === 0"
+    (click)="go(current - 1)"
+  >
+    <app-icon name="arrow-left" [size]="16" />
+    Anterior
+  </button>
+
+  <p class="subrecipe-pager__position" aria-live="polite">
+    {{ name }} {{ current + 1 }} de {{ total }}
+  </p>
+
+  @if (useSelect) {
+    <div class="subrecipe-pager__select form-field">
+      <label class="visually-hidden" [for]="idPrefix + '-select'">Ir a</label>
+      <select class="form-input" [id]="idPrefix + '-select'" (change)="onSelect($event)">
+        @for (status of statuses; track $index) {
+          <option [value]="$index" [selected]="$index === current">
+            {{ name }} {{ $index + 1 }} ({{ statusLabel($index) }})
+          </option>
+        }
+      </select>
+    </div>
+  } @else {
+    <ul class="subrecipe-pager__pages">
+      @for (status of statuses; track $index) {
+        <li>
+          <button
+            type="button"
+            class="subrecipe-pager__page"
+            [class.subrecipe-pager__page--current]="$index === current"
+            [class.subrecipe-pager__page--errors]="status === 'errors'"
+            [class.subrecipe-pager__page--empty]="status === 'empty'"
+            [attr.aria-current]="$index === current ? 'page' : null"
+            [attr.aria-label]="pageLabel($index)"
+            (click)="go($index)"
+          >
+            {{ $index + 1 }}
+          </button>
+        </li>
+      }
+    </ul>
+  }
+
+  <button
+    type="button"
+    class="subrecipe-pager__step"
+    [disabled]="current >= total - 1"
+    (click)="go(current + 1)"
+  >
+    Siguiente
+    <app-icon name="arrow-left" [size]="16" class="subrecipe-pager__next-icon" />
+  </button>
+</nav>

@@ -37,6 +37,14 @@
             {{ option.label }}
           </li>
         }
+        @if (dimensionSummary().length > 1) {
+          @for (entry of dimensionSummary(); track entry[0]) {
+            <li class="template-page__summary-item">
+              <span class="template-page__summary-count">{{ entry[1] }}</span>
+              {{ entry[0] === 1 ? 'en la receta' : 'en ' + dimensionLabel(entry[0]) }}
+            </li>
+          }
+        }
       </ul>
 
       @if (current.isDefault) {
@@ -149,17 +157,52 @@
                   </option>
                 </select>
               </div>
+              <div class="form-field template-page__mode-filter">
+                <label class="form-label" for="template-dimension-filter"
+                  >Filtrar por dimensión</label
+                >
+                <select
+                  id="template-dimension-filter"
+                  class="form-input"
+                  (change)="onDimensionFilter($event)"
+                >
+                  <option value="ALL" [selected]="dimensionFilter() === 'ALL'">Todas</option>
+                  @for (entry of dimensionSummary(); track entry[0]) {
+                    <option [value]="entry[0]" [selected]="dimensionFilter() === entry[0]">
+                      {{ dimensionLabel(entry[0]) }} ({{ entry[1] }})
+                    </option>
+                  }
+                </select>
+              </div>
               <p class="text-muted template-page__count" aria-live="polite">
                 {{ filteredVariables().length }} de {{ variables().length }} variables
               </p>
             </div>
+
+            @if (filteredVariables().length > 0) {
+              <label class="template-page__select-all">
+                <input
+                  type="checkbox"
+                  [checked]="allShownSelected()"
+                  [indeterminate]="someShownSelected()"
+                  (change)="toggleShown()"
+                />
+                Seleccionar las {{ filteredVariables().length }} que se muestran
+              </label>
+            }
 
             <div class="template-page__variables">
               @for (variable of filteredVariables(); track variable.signalVariableName) {
                 <app-recipe-template-variable-row
                   [variable]="variable"
                   [errors]="errorsOf(variable)"
+                  [conditionErrors]="conditionErrorsOf(variable)"
+                  [candidates]="candidatesOf(variable)"
+                  [allVariables]="variables()"
+                  [dimensionNames]="dimensionNames()"
+                  [selected]="selected().has(variable.signalVariableName)"
                   (variableChange)="updateVariable($event)"
+                  (selectionToggle)="toggleSelection(variable.signalVariableName, $event.shiftKey)"
                 />
               } @empty {
                 <p class="text-muted">Ninguna variable coincide con la búsqueda.</p>
@@ -188,9 +231,103 @@
                 }
               </ul>
             }
+
+            @if (layoutDimensions().length > 1) {
+              <fieldset class="template-page__devices template-page__dimensions">
+                <legend class="form-label">Dimensión que editas</legend>
+                @for (dimension of layoutDimensions(); track dimension) {
+                  <label class="template-page__device-option">
+                    <input
+                      type="radio"
+                      name="template-layout-dimension"
+                      class="template-page__device-input"
+                      [value]="dimension"
+                      [checked]="currentDimension() === dimension"
+                      (change)="selectDimension(dimension)"
+                    />
+                    <span class="template-page__device-label">
+                      {{ dimensionLabel(dimension) }}
+                      @if (dimensionErrorCount(dimension) > 0) {
+                        <span class="template-page__tab-badge">
+                          {{ dimensionErrorCount(dimension) }}
+                          <span class="visually-hidden">{{
+                            dimensionErrorCount(dimension) === 1 ? 'error' : 'errores'
+                          }}</span>
+                        </span>
+                      }
+                    </span>
+                  </label>
+                }
+              </fieldset>
+            }
+
+            @if (currentDimension() > 1) {
+              <div class="template-page__dimension-settings">
+                <div class="form-field">
+                  <label class="form-label" for="template-dimension-name"
+                    >Nombre de la subreceta</label
+                  >
+                  <input
+                    id="template-dimension-name"
+                    class="form-input"
+                    [attr.maxlength]="maxDimensionName"
+                    aria-describedby="template-dimension-name-hint"
+                    [value]="dimensionName(currentDimension())"
+                    (input)="onDimensionName(currentDimension(), $event)"
+                  />
+                  <p class="text-muted" id="template-dimension-name-hint">
+                    En singular: «Bobinado» se verá como «Bobinado 1 de 4».
+                  </p>
+                </div>
+                <div class="form-field">
+                  <label class="form-label" for="template-dimension-title"
+                    >Variable para el título</label
+                  >
+                  <select
+                    id="template-dimension-title"
+                    class="form-input"
+                    aria-describedby="template-dimension-title-hint"
+                    (change)="onDimensionTitle(currentDimension(), $event)"
+                  >
+                    <option
+                      value=""
+                      [selected]="dimensionTitleVariable(currentDimension()) === null"
+                    >
+                      Ninguna
+                    </option>
+                    @for (
+                      candidate of titleCandidates(currentDimension());
+                      track candidate.signalVariableName
+                    ) {
+                      <option
+                        [value]="candidate.signalVariableName"
+                        [selected]="
+                          dimensionTitleVariable(currentDimension()) ===
+                          candidate.signalVariableName
+                        "
+                      >
+                        {{ labelOf(candidate) }}
+                      </option>
+                    }
+                  </select>
+                  <p class="text-muted" id="template-dimension-title-hint">
+                    Su valor se añade al título: «Bobinado 2 · Secundario». Debe verse siempre.
+                  </p>
+                </div>
+              </div>
+            }
+
+            @if (errors().dimensions[currentDimension()]?.length) {
+              <ul class="template-page__list template-page__errors" role="alert">
+                @for (message of errors().dimensions[currentDimension()]; track message) {
+                  <li>{{ message }}</li>
+                }
+              </ul>
+            }
+
             <app-recipe-layout-editor
-              [rows]="rows()"
-              [variables]="variables()"
+              [rows]="currentRows()"
+              [variables]="currentVariables()"
               [errors]="errors()"
               (rowsChange)="onRowsChange($event)"
             />
@@ -228,11 +365,14 @@
 
             <div [class]="'template-page__frame template-page__frame--' + device()">
               @if (preview().variables.length > 0) {
-                <app-recipe-layout
-                  [variables]="preview().variables"
-                  [layout]="preview().layout"
-                  [fieldTemplate]="previewField"
+                <app-recipe-tree-form
+                  [model]="previewModel()"
+                  [states]="previewStates()"
                   [device]="device()"
+                  idPrefix="preview"
+                  (valueChange)="onPreviewValue($event)"
+                  (copyPrevious)="onPreviewCopy($event)"
+                  (trimRequest)="onPreviewTrim($event)"
                 />
               } @else {
                 <p class="text-muted">
@@ -253,16 +393,22 @@
         }
       }
 
-      <ng-template #previewField let-variable>
-        <app-recipe-value-field
-          [variable]="variable"
-          [value]="previewValueOf(variable)"
-          idPrefix="preview"
-          (valueChange)="setPreviewValue(variable, $event)"
-        />
-      </ng-template>
-
-      <footer class="template-page__footer">
+      <!-- La barra de selección va en el pie fijo: al marcar una variable de una
+           lista larga tiene que verse sin bajar hasta el final (spec 27). -->
+      <footer
+        class="template-page__footer"
+        [class.template-page__footer--selecting]="showBulkBar()"
+      >
+        @if (showBulkBar()) {
+          <app-recipe-template-bulk-bar
+            [variables]="variables()"
+            [selected]="selected()"
+            [dimensionNames]="dimensionNames()"
+            [titleVariables]="titleVariables()"
+            (applied)="onBulkApplied($event)"
+            (clearSelection)="clearSelection()"
+          />
+        }
         @if (formError()) {
           <p class="form-error" role="alert">{{ formError() }}</p>
         }

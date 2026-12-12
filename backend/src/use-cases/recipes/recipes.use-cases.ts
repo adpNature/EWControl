@@ -1,21 +1,24 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   buildRecipeForm,
-  type EffectiveRecipeValue,
-  effectiveRecipeValues,
   type RecipeFormDefinition,
   type ResolvedRecipeTemplate,
 } from '../../entities/recipe-template.vo';
+import {
+  assessRecipeTree,
+  type EffectiveRecipeNode,
+  effectiveRecipeTree,
+  type RecipeNode,
+  type RecipeTreeAssessment,
+  validateRecipeTree,
+} from '../../entities/recipe-tree.vo';
 import type { Recipe } from '../../entities/recipe.entity';
 import {
-  assessRecipe,
   MAX_RECIPES_PER_MACHINE,
   normalizeForComparison,
-  type RecipeAssessment,
   recipeSearchKey,
   type RecipeValueEntry,
   type RecipeVariableSet,
-  validateRecipeValues,
 } from '../../entities/recipe.vo';
 import { CLOCK, type IClock } from '../history/ports/clock.port';
 import type { Requester } from '../machine-management/machine-access.resolver';
@@ -41,7 +44,10 @@ export type RecipeRef = RecipeMachineRef & { recipeId: string };
 export type RecipeInput = {
   title: string;
   description?: string | null;
+  /** Valores de la dimensión 1. */
   values: RecipeValueEntry[];
+  /** Subrecetas (docs/specs/27-dimensiones-subrecetas.md); `[]` sin bucles. */
+  subrecipes: RecipeNode[];
 };
 
 /** Fila del listado (spec 25, "Listado y buscador"). */
@@ -51,11 +57,12 @@ export type RecipeSummary = Pick<
 > & { isComplete: boolean };
 
 /**
- * Receta completa tal como la devuelve la API: valores vigentes y, si procede,
- * lo que falta o sobra, y lo que llegaría a la máquina (spec 26).
+ * Receta completa tal como la devuelve la API: valores vigentes de la receta y de
+ * sus subrecetas y, si procede, lo que falta o sobra (con su ruta), y lo que
+ * llegaría a la máquina (specs 26 y 27).
  */
 export type RecipeView = Omit<Recipe, 'machine' | 'titleKey' | 'searchKey'> &
-  RecipeAssessment & { effectiveValues: EffectiveRecipeValue[] | null };
+  RecipeTreeAssessment & { effectiveValues: EffectiveRecipeNode | null };
 
 /** Contexto de evaluación de una receta: variables de receta y receta base en vigor. */
 type RecipeContext = { variableSet: RecipeVariableSet; template: ResolvedRecipeTemplate };
@@ -251,7 +258,7 @@ export class ActivateRecipeUseCase {
       if (recipe.isActivated) {
         return toView(recipe, resolved);
       }
-      if (!assessRecipe(recipe.values, resolved.template.editableRules).isComplete) {
+      if (!assessRecipeTree(treeOf(recipe), resolved.template).isComplete) {
         throw new RecipeIncompleteError(recipe.id);
       }
       if (!resolved.template.isValid) {
@@ -289,8 +296,10 @@ export class DeactivateRecipeUseCase {
 }
 
 /**
- * Valida la entrada contra las variables editables de la receta base (spec 26)
- * y la convierte en contenido persistible.
+ * Valida la entrada contra la receta base en vigor (specs 26 y 27) y la convierte
+ * en contenido persistible: en cada nodo, solo las variables editables visibles,
+ * en el orden de la GVL. Los valores de variables que ya no son editables u
+ * ocultas por sus condiciones desaparecen al guardar.
  */
 function buildContent(
   machineId: string,
@@ -300,15 +309,13 @@ function buildContent(
   if (variableSet.variables.length === 0) {
     throw new RecipeVariablesNotAvailableError(machineId);
   }
-  const issues = validateRecipeValues(
-    input.values,
-    template.editableRules,
-    template.nonEditableNames,
+  const { issues, normalized } = validateRecipeTree(
+    { values: input.values, subrecipes: input.subrecipes },
+    template,
   );
   if (issues.length > 0) {
     throw new InvalidRecipeValuesError(issues);
   }
-  const byName = new Map(input.values.map((entry) => [entry.signalVariableName, entry.value]));
   const title = input.title.trim();
   const description = input.description?.trim() ? input.description.trim() : null;
   return {
@@ -316,13 +323,14 @@ function buildContent(
     titleKey: normalizeForComparison(title),
     description,
     searchKey: recipeSearchKey(title, description),
-    // Solo las editables, en el orden de la GVL: los valores de variables que
-    // ya no son editables desaparecen al guardar (spec 26, "Valores de más").
-    values: template.editableRules.map((rule) => ({
-      signalVariableName: rule.signalVariableName,
-      value: byName.get(rule.signalVariableName) as RecipeValueEntry['value'],
-    })),
+    values: normalized.values,
+    subrecipes: normalized.subrecipes,
   };
+}
+
+/** La receta guardada como árbol; las anteriores a la spec 27 no tienen subrecetas. */
+function treeOf(recipe: Recipe): RecipeNode {
+  return { values: recipe.values, subrecipes: recipe.subrecipes ?? [] };
 }
 
 async function assertTitleAvailable(
@@ -338,8 +346,8 @@ async function assertTitleAvailable(
   }
 }
 
-function toView(recipe: Recipe, { variableSet, template }: RecipeContext): RecipeView {
-  const assessment = assessRecipe(recipe.values, template.editableRules);
+function toView(recipe: Recipe, { template }: RecipeContext): RecipeView {
+  const assessment = assessRecipeTree(treeOf(recipe), template);
   return {
     id: recipe.id,
     machineId: recipe.machineId,
@@ -354,12 +362,7 @@ function toView(recipe: Recipe, { variableSet, template }: RecipeContext): Recip
     updatedAt: recipe.updatedAt,
     updatedByEmail: recipe.updatedByEmail,
     ...assessment,
-    effectiveValues: effectiveRecipeValues(
-      variableSet.variables,
-      assessment.values,
-      assessment.isComplete,
-      template,
-    ),
+    effectiveValues: effectiveRecipeTree(assessment, template),
   };
 }
 
@@ -372,6 +375,6 @@ function toSummary(recipe: Recipe, template: ResolvedRecipeTemplate): RecipeSumm
     activatedAt: recipe.activatedAt,
     updatedAt: recipe.updatedAt,
     updatedByEmail: recipe.updatedByEmail,
-    isComplete: assessRecipe(recipe.values, template.editableRules).isComplete,
+    isComplete: assessRecipeTree(treeOf(recipe), template).isComplete,
   };
 }

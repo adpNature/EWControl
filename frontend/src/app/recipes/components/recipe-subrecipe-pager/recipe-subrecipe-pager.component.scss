@@ -1,0 +1,96 @@
+@use 'breakpoints' as *;
+
+// Móvil primero: «Anterior», «N de M» y «Siguiente». Desde `md`, además los
+// botones de cada página o el desplegable.
+.subrecipe-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+
+  &__step {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius-sm);
+    padding: var(--spacing-xs) var(--spacing-sm);
+    background: var(--surface-color);
+    color: var(--text-color);
+    cursor: pointer;
+
+    &:disabled {
+      color: var(--text-muted-color);
+      cursor: not-allowed;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
+    }
+  }
+
+  &__next-icon {
+    transform: rotate(180deg);
+  }
+
+  &__position {
+    margin: 0;
+    color: var(--text-muted-color);
+  }
+
+  &__pages,
+  &__select {
+    display: none;
+  }
+
+  &__pages {
+    flex-wrap: wrap;
+    gap: var(--spacing-xs);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  &__page {
+    min-width: 2.25rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius-sm);
+    padding: var(--spacing-xs);
+    background: var(--surface-color);
+    color: var(--text-color);
+    cursor: pointer;
+
+    &--empty {
+      border-style: dashed;
+    }
+
+    &--errors {
+      border-color: var(--danger-color);
+      color: var(--danger-color);
+    }
+
+    &--current {
+      border-color: var(--primary-color);
+      background: var(--primary-color);
+      color: var(--surface-color);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
+    }
+  }
+}
+
+@include respond(md) {
+  .subrecipe-pager {
+    &__pages {
+      display: flex;
+    }
+
+    &__select {
+      display: block;
+    }
+  }
+}

@@ -1,0 +1,153 @@
+<div class="condition-editor">
+  <p class="form-label condition-editor__legend" [id]="id('legend')">{{ legend }}</p>
+
+  @if (candidates.length === 0 && current.length === 0) {
+    <p class="text-muted">
+      No hay ninguna variable visible en esta dimensión o en las anteriores que pueda condicionarla.
+    </p>
+  }
+
+  @for (group of current; track $index; let groupIndex = $index; let lastGroup = $last) {
+    <fieldset class="condition-editor__group">
+      <legend class="condition-editor__group-legend">Alternativa {{ groupIndex + 1 }}</legend>
+      <ul class="condition-editor__conditions">
+        @for (
+          condition of group.conditions;
+          track $index;
+          let conditionIndex = $index;
+          let firstCondition = $first
+        ) {
+          <li class="condition-editor__condition">
+            @if (!firstCondition) {
+              <span class="condition-editor__joiner" aria-hidden="true">y</span>
+            }
+            <div class="condition-editor__fields">
+              <div class="form-field">
+                <label class="form-label" [for]="id(groupIndex, conditionIndex, 'variable')"
+                  >Variable</label
+                >
+                <select
+                  class="form-input"
+                  [id]="id(groupIndex, conditionIndex, 'variable')"
+                  (change)="onVariable(groupIndex, conditionIndex, $event)"
+                >
+                  @if (!isCandidate(condition.signalVariableName)) {
+                    <option [value]="condition.signalVariableName" selected>
+                      {{ condition.signalVariableName }} (no válida aquí)
+                    </option>
+                  }
+                  @for (candidate of candidates; track candidate.signalVariableName) {
+                    <option
+                      [value]="candidate.signalVariableName"
+                      [selected]="candidate.signalVariableName === condition.signalVariableName"
+                    >
+                      {{ labelOf(candidate) }}
+                      @if (candidateNotes[candidate.signalVariableName]) {
+                        ({{ candidateNotes[candidate.signalVariableName] }})
+                      }
+                    </option>
+                  }
+                </select>
+              </div>
+
+              <div class="form-field">
+                <label class="form-label" [for]="id(groupIndex, conditionIndex, 'operator')"
+                  >Condición</label
+                >
+                <select
+                  class="form-input"
+                  [id]="id(groupIndex, conditionIndex, 'operator')"
+                  (change)="onOperator(groupIndex, conditionIndex, $event)"
+                >
+                  @for (operator of operatorsOf(condition); track operator) {
+                    <option [value]="operator" [selected]="operator === condition.operator">
+                      {{ operatorLabel(operator) }}
+                    </option>
+                  }
+                </select>
+              </div>
+
+              <div class="condition-editor__value">
+                @if (isList(condition)) {
+                  @if (listChoices(condition); as choices) {
+                    <fieldset class="condition-editor__choices">
+                      <legend class="form-label">Valores</legend>
+                      @for (choice of choices; track choice.value) {
+                        <label class="condition-editor__choice">
+                          <input
+                            type="checkbox"
+                            [checked]="isChecked(condition, choice.value)"
+                            (change)="onToggleChoice(groupIndex, conditionIndex, choice.value)"
+                          />
+                          {{ choice.label }}
+                        </label>
+                      }
+                    </fieldset>
+                  } @else {
+                    <div class="form-field">
+                      <label class="form-label" [for]="id(groupIndex, conditionIndex, 'list')"
+                        >Valores, separados por comas</label
+                      >
+                      <input
+                        class="form-input"
+                        [id]="id(groupIndex, conditionIndex, 'list')"
+                        [value]="listText(condition)"
+                        (change)="onListText(groupIndex, conditionIndex, $event)"
+                      />
+                    </div>
+                  }
+                } @else if (valueVariable(condition); as valueRules) {
+                  <app-recipe-value-field
+                    [variable]="valueRules"
+                    [value]="singleValue(condition)"
+                    [idPrefix]="id(groupIndex, conditionIndex, 'value')"
+                    [hideTechnicalName]="true"
+                    (valueChange)="onSingleValue(groupIndex, conditionIndex, $event)"
+                  />
+                }
+              </div>
+
+              <button
+                type="button"
+                class="condition-editor__link"
+                [attr.aria-label]="
+                  'Quitar la condición ' +
+                  (conditionIndex + 1) +
+                  ' de la alternativa ' +
+                  (groupIndex + 1)
+                "
+                (click)="removeCondition(groupIndex, conditionIndex)"
+              >
+                Quitar
+              </button>
+            </div>
+            @if (error(groupIndex, conditionIndex); as message) {
+              <p class="form-error condition-editor__error">{{ message }}</p>
+            }
+          </li>
+        }
+      </ul>
+      <div class="condition-editor__actions">
+        @if (group.conditions.length < maxConditions) {
+          <button type="button" class="condition-editor__link" (click)="addCondition(groupIndex)">
+            Añadir condición
+          </button>
+        }
+        <button type="button" class="condition-editor__link" (click)="removeGroup(groupIndex)">
+          Quitar la alternativa {{ groupIndex + 1 }}
+        </button>
+      </div>
+    </fieldset>
+    @if (!lastGroup) {
+      <p class="condition-editor__or" aria-hidden="true">o</p>
+    }
+  }
+
+  @if (candidates.length > 0 && current.length < maxGroups) {
+    <button type="button" class="condition-editor__link" (click)="addGroup()">
+      {{ current.length === 0 ? 'Añadir condición' : 'Añadir alternativa' }}
+    </button>
+  }
+
+  <p class="condition-editor__summary" aria-live="polite">{{ summary }}</p>
+</div>

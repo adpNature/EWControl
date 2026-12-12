@@ -1,7 +1,8 @@
 import { RecipeValue } from './recipe.model';
 
 /**
- * Entidades de docs/specs/26-receta-base.md tal como las devuelve la API
+ * Entidades de docs/specs/26-receta-base.md, ampliadas por
+ * docs/specs/27-dimensiones-subrecetas.md, tal como las devuelve la API
  * (docs/11-api-rest.md, "Recipe").
  */
 export type RecipeVariableMode = 'EDITABLE' | 'FIXED_VISIBLE' | 'FIXED_HIDDEN' | 'HIDDEN';
@@ -14,6 +15,24 @@ export interface RecipeOption {
 export interface BooleanLabels {
   falseLabel: string;
   trueLabel: string;
+}
+
+/** Operadores de una condición de visibilidad (spec 27, "Condiciones"). */
+export type ConditionOperator =
+  'EQUALS' | 'NOT_EQUALS' | 'IN' | 'NOT_IN' | 'GT' | 'GTE' | 'LT' | 'LTE';
+
+export type ConditionValue = RecipeValue | RecipeValue[];
+
+/** «`signalVariableName` `operator` `value`», mirando el valor de otra variable. */
+export interface RecipeCondition {
+  signalVariableName: string;
+  operator: ConditionOperator;
+  value: ConditionValue;
+}
+
+/** Y entre las condiciones de un grupo; O entre los grupos de una variable. */
+export interface ConditionGroup {
+  conditions: RecipeCondition[];
 }
 
 /** Configuración de una variable en la receta base. `null` = sin configurar. */
@@ -31,6 +50,14 @@ export interface RecipeVariableConfig {
   options: RecipeOption[] | null;
   defaultValue: RecipeValue | null;
   fixedValue: RecipeValue | null;
+  /** De 1 a 4 (spec 27). */
+  dimension: number;
+  /** Variable de bucle: su valor es el número de subrecetas de la dimensión siguiente. */
+  repeatsDimension: boolean;
+  /** Sin grupos, la variable se ve siempre. */
+  conditionGroups: ConditionGroup[] | null;
+  /** Lo que llega a la máquina cuando sus condiciones la ocultan. */
+  valueWhenHidden: RecipeValue | null;
 }
 
 export type RecipeConfigField = Exclude<keyof RecipeVariableConfig, 'mode'>;
@@ -49,6 +76,18 @@ export interface RecipeLayout {
   rows: { items: RecipeLayoutItem[] }[];
 }
 
+/** Disposición de una dimensión (spec 27). */
+export interface RecipeDimensionLayout extends RecipeLayout {
+  dimension: number;
+}
+
+/** Nombre y variable de título de una dimensión repetida (2 a 4). */
+export interface RecipeDimensionSettings {
+  number: number;
+  name: string;
+  titleVariable: string | null;
+}
+
 /** Una variable de receta en la pantalla de la receta base. */
 export interface RecipeTemplateVariable {
   signalVariableName: string;
@@ -59,6 +98,8 @@ export interface RecipeTemplateVariable {
   isUnconfigured: boolean;
   suggestedOptions: RecipeOption[] | null;
   suggestedBooleanLabels: BooleanLabels | null;
+  /** Variables a las que puede referirse una condición suya, según lo guardado (spec 27). */
+  conditionCandidates?: string[];
   config: RecipeVariableConfig;
 }
 
@@ -68,6 +109,7 @@ export interface StaleTemplateConfig {
   reason: string;
   rangeReason?: string;
   valueReason?: string;
+  repeatReason?: string;
 }
 
 export interface RecipeTemplate {
@@ -77,7 +119,8 @@ export interface RecipeTemplate {
   updatedAt: string | null;
   updatedByEmail: string | null;
   variables: RecipeTemplateVariable[];
-  layout: RecipeLayout;
+  dimensions: RecipeDimensionSettings[];
+  layouts: RecipeDimensionLayout[];
   removedVariables: string[];
   staleConfig: StaleTemplateConfig[];
   excludedCount: number;
@@ -85,7 +128,8 @@ export interface RecipeTemplate {
 
 export interface RecipeTemplateRequest {
   variables: (RecipeVariableConfig & { signalVariableName: string })[];
-  layout: RecipeLayout;
+  dimensions: RecipeDimensionSettings[];
+  layouts: RecipeDimensionLayout[];
 }
 
 export interface RecipeTemplateImpact {
@@ -98,11 +142,19 @@ export interface RecipeTemplateImpact {
 export interface RecipeTemplateIssue {
   signalVariableName?: string;
   field?: RecipeConfigField;
+  /** Dimensión del problema (disposición o ajustes de dimensión, spec 27). */
+  dimension?: number;
   row?: number;
   item?: number;
   reason: string;
   rangeReason?: string;
   valueReason?: string;
+  repeatReason?: string;
+  /** Grupo y condición (índices) de un `INVALID_CONDITION`. */
+  group?: number;
+  condition?: number;
+  conditionReason?: string;
+  cycle?: string[];
   min?: number;
   max?: number;
 }

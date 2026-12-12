@@ -34,6 +34,10 @@ function variable(name: string, label: string | null = null): RecipeTemplateVari
       options: null,
       defaultValue: null,
       fixedValue: null,
+      dimension: 1,
+      repeatsDimension: false,
+      conditionGroups: null,
+      valueWhenHidden: null,
     },
   };
 }

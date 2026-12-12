@@ -18,6 +18,8 @@ type RenderedItem =
  * igual. Por debajo de `md` todo ocupa el 100 %; en `md`, lo que ocupa hasta
  * el 50 % se queda en el 50 %; desde `lg`, el ancho configurado. `device`
  * fuerza uno de esos anchos (vista previa) sin depender de la pantalla.
+ * Las variables ocultas por sus condiciones (spec 27) no se pintan y su hueco
+ * desaparece; `context` llega a `fieldTemplate` para saber de qué subreceta es.
  */
 @Component({
   selector: 'app-recipe-layout',
@@ -30,12 +32,21 @@ export class RecipeLayoutComponent {
   @Input({ required: true }) variables: RecipeVariable[] = [];
   /** Sin disposición, una variable por fila en el orden recibido. */
   @Input() layout: RecipeLayout | null | undefined = null;
-  @Input({ required: true }) fieldTemplate!: TemplateRef<{ $implicit: RecipeVariable }>;
+  @Input({ required: true }) fieldTemplate!: TemplateRef<{
+    $implicit: RecipeVariable;
+    context: unknown;
+  }>;
   @Input() device: RecipeLayoutDevice | null = null;
+  /** Variables que no se pintan porque sus condiciones no se cumplen. */
+  @Input() hiddenNames: ReadonlySet<string> | null = null;
+  /** Dato que se pasa tal cual a `fieldTemplate` (p. ej. la ruta de la subreceta). */
+  @Input() context: unknown = null;
 
   get rows(): RenderedItem[][] {
     const byName = new Map(
-      this.variables.map((variable) => [variable.signalVariableName, variable]),
+      this.variables
+        .filter((variable) => !this.hiddenNames?.has(variable.signalVariableName))
+        .map((variable) => [variable.signalVariableName, variable]),
     );
     const layout = this.layout?.rows.length
       ? this.layout

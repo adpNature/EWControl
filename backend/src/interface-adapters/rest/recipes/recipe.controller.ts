@@ -43,6 +43,7 @@ import {
 import type { CurrentUser } from '../../auth-guard/current-user';
 import { currentUser } from '../../auth-guard/current-user.decorator';
 import { roles } from '../../auth-guard/roles.decorator';
+import type { RecipeNode } from '../../../entities/recipe-tree.vo';
 import { CreateRecipeDto, ListRecipesQueryDto, UpdateRecipeDto } from './recipe.dto';
 
 const DEFAULT_LIMIT = 20;
@@ -114,6 +115,7 @@ export class RecipeController {
         title: dto.title,
         description: dto.description ?? null,
         values: valuesOf(dto),
+        subrecipes: subrecipesOf(dto.subrecipes),
       }),
     );
   }
@@ -134,6 +136,7 @@ export class RecipeController {
         title: dto.title,
         description: dto.description ?? null,
         values: valuesOf(dto),
+        subrecipes: subrecipesOf(dto.subrecipes),
         version: dto.version,
       }),
     );
@@ -186,8 +189,18 @@ function requesterOf(user: CurrentUser) {
   return { companyId: user.companyId, role: user.role };
 }
 
-function valuesOf(dto: CreateRecipeDto) {
+function valuesOf(dto: Pick<CreateRecipeDto, 'values'>) {
   return dto.values.map(({ signalVariableName, value }) => ({ signalVariableName, value }));
+}
+
+type SubrecipeBody = Pick<CreateRecipeDto, 'values'> & { subrecipes?: SubrecipeBody[] };
+
+/** Árbol de subrecetas del body, solo con sus valores (spec 27). */
+function subrecipesOf(subrecipes: SubrecipeBody[] | undefined): RecipeNode[] {
+  return (subrecipes ?? []).map((node) => ({
+    values: valuesOf(node),
+    subrecipes: subrecipesOf(node.subrecipes),
+  }));
 }
 
 const run = runRecipeWork;

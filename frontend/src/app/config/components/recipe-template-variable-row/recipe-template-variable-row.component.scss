@@ -21,23 +21,34 @@
   border-color: var(--danger-color);
 }
 
+// La casilla y el nombre comparten siempre la primera línea; por debajo de xl
+// los modos y la dimensión bajan cada uno a su línea (flex-basis 100 %). En lg
+// no caben en horizontal: con el menú lateral quedan unos 750 px y el nombre
+// acababa en una columna de pocos caracteres.
 .template-variable__main {
   display: flex;
-  flex-direction: column;
+  flex-flow: row wrap;
+  align-items: flex-start;
   gap: var(--spacing-sm);
 
-  @include respond(lg) {
-    flex-direction: row;
-    align-items: flex-start;
-    justify-content: space-between;
+  @include respond(xl) {
+    flex-wrap: nowrap;
   }
 }
 
+// El nombre se queda con el espacio libre de la fila: así empieza siempre junto
+// a la casilla y los modos y la dimensión quedan alineados a la derecha en
+// todas las filas (con space-between el hueco se repartía según cada fila).
 .template-variable__identity {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
   gap: var(--spacing-xs);
   min-width: 0;
+
+  @include respond(xl) {
+    min-width: 12rem;
+  }
 }
 
 .template-variable__title {
@@ -112,12 +123,17 @@
 // Selector de modo: radios nativos (accesibles con teclado) dibujados como segmentos.
 .template-variable__modes {
   display: flex;
+  flex: 0 0 100%;
   flex-wrap: wrap;
-  flex-shrink: 0;
   gap: var(--spacing-xs);
   margin: 0;
   padding: 0;
   border: none;
+
+  // Si no cabe, los modos pasan a dos líneas antes que estrechar el nombre.
+  @include respond(xl) {
+    flex: 0 1 auto;
+  }
 }
 
 .template-variable__mode {
@@ -312,4 +328,30 @@
     outline: 2px solid var(--primary-color);
     outline-offset: 2px;
   }
+}
+
+// Selección múltiple y dimensión (spec 27).
+.template-variable__select {
+  flex-shrink: 0;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: var(--spacing-xs) 0 0;
+  accent-color: var(--primary-color);
+}
+
+.template-variable__dimension {
+  flex: 0 0 100%;
+  min-width: 10rem;
+  max-width: 20rem;
+
+  @include respond(xl) {
+    flex-basis: auto;
+  }
+}
+
+.template-variable__check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  font-weight: 500;
 }

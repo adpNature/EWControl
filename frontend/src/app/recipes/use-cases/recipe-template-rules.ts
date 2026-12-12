@@ -1,7 +1,10 @@
 import { ApiError } from '../../core/http/api-error.model';
 import { writeValueError } from '../../write-packages/use-cases/write-package-rules';
 import {
+  ConditionGroup,
   RecipeConfigField,
+  RecipeDimensionLayout,
+  RecipeDimensionSettings,
   RecipeLayout,
   RecipeLayoutItem,
   RecipeLayoutItemType,
@@ -13,13 +16,26 @@ import {
   RecipeVariableMode,
   StaleTemplateConfig,
 } from '../entities/recipe-template.model';
-import { RecipeValue, RecipeVariable, RecipeVariableSet } from '../entities/recipe.model';
+import {
+  RecipeFormDimension,
+  RecipeValue,
+  RecipeVariable,
+  RecipeVariableSet,
+} from '../entities/recipe.model';
+import {
+  MAX_CONDITION_GROUPS,
+  MAX_CONDITIONS_PER_GROUP,
+  conditionIssue,
+  findConditionCycle,
+  referencedVariables,
+} from './recipe-conditions';
 import { recipeValueError, variableLabel } from './recipe-rules';
 
 /**
  * Reglas de presentación del editor de la receta base
- * (docs/specs/26-receta-base.md). Reflejan las del Backend para avisar antes de
- * guardar; el Backend sigue siendo la autoridad final.
+ * (docs/specs/26-receta-base.md y docs/specs/27-dimensiones-subrecetas.md).
+ * Reflejan las del Backend para avisar antes de guardar; el Backend sigue
+ * siendo la autoridad final.
  */
 
 export const LAYOUT_COLUMNS = 12;
@@ -29,6 +45,11 @@ export const MAX_TEMPLATE_DECIMALS = 6;
 export const MAX_TEMPLATE_STRING_LENGTH = 256;
 export const MIN_TEMPLATE_OPTIONS = 2;
 export const MAX_TEMPLATE_OPTIONS = 50;
+export const MAX_DIMENSIONS = 4;
+export const MIN_REPEAT_COUNT = 1;
+export const MAX_REPEAT_COUNT = 50;
+export const MAX_DIMENSION_NAME_LENGTH = 40;
+export const DIMENSION_NUMBERS: readonly number[] = [1, 2, 3, 4];
 /** Ancho con el que se coloca una variable que pasa a ser visible: tres por fila. */
 const NEW_VARIABLE_SPAN = 4;
 
@@ -130,6 +151,10 @@ const FIELD_RULES: Record<
   options: { type: isIntegerType, modes: VISIBLE },
   defaultValue: { type: ANY, modes: ['EDITABLE'] },
   fixedValue: { type: ANY, modes: FIXED },
+  dimension: { type: ANY, modes: ['EDITABLE', 'FIXED_VISIBLE', 'FIXED_HIDDEN', 'HIDDEN'] },
+  repeatsDimension: { type: isIntegerType, modes: VISIBLE },
+  conditionGroups: { type: ANY, modes: VISIBLE },
+  valueWhenHidden: { type: ANY, modes: VISIBLE },
 };
 
 const CONFIG_FIELDS = Object.keys(FIELD_RULES) as RecipeConfigField[];
@@ -142,7 +167,11 @@ export function fieldApplies(
   return FIELD_RULES[field].type(dataType) && FIELD_RULES[field].modes.includes(mode);
 }
 
-/** Configuración con los campos que no aplican a su tipo y modo puestos a `null`. */
+/**
+ * Configuración con los campos que no aplican a su tipo y modo puestos a `null`
+ * (`repeatsDimension` a `false`), sin grupos vacíos y sin valor cuando está
+ * oculta si no hay condiciones (spec 27).
+ */
 export function applicableConfig(
   dataType: string,
   config: RecipeVariableConfig,
@@ -150,10 +179,32 @@ export function applicableConfig(
   const result = { ...config };
   for (const field of CONFIG_FIELDS) {
     if (!fieldApplies(field, dataType, config.mode)) {
-      (result as Record<RecipeConfigField, unknown>)[field] = null;
+      (result as Record<RecipeConfigField, unknown>)[field] =
+        field === 'repeatsDimension' ? false : null;
     }
   }
+  result.dimension = config.dimension ?? 1;
+  result.repeatsDimension = result.repeatsDimension ?? false;
+  const groups = (result.conditionGroups ?? []).filter((group) => group.conditions.length > 0);
+  result.conditionGroups = groups.length > 0 ? groups : null;
+  if (result.conditionGroups === null) {
+    result.valueWhenHidden = null;
+  }
   return result;
+}
+
+/** Configuración de una variable con los campos de la spec 27 rellenos (respuestas antiguas). */
+export function withDimensionDefaults(variable: RecipeTemplateVariable): RecipeTemplateVariable {
+  return {
+    ...variable,
+    config: {
+      ...variable.config,
+      dimension: variable.config.dimension ?? 1,
+      repeatsDimension: variable.config.repeatsDimension ?? false,
+      conditionGroups: variable.config.conditionGroups ?? null,
+      valueWhenHidden: variable.config.valueWhenHidden ?? null,
+    },
+  };
 }
 
 /**
@@ -206,7 +257,171 @@ export function previewVariable(variable: RecipeTemplateVariable): RecipeVariabl
     options: config.options,
     defaultValue: config.defaultValue,
     fixedValue: config.fixedValue,
+    dimension: config.dimension,
+    repeatsDimension: config.repeatsDimension,
+    conditionGroups: config.conditionGroups,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Dimensiones (spec 27)
+// ---------------------------------------------------------------------------
+
+/** Nombre y variable de título de cada dimensión en el editor, por número. */
+export type DimensionDrafts = Record<number, { name: string; titleVariable: string | null }>;
+
+/** Filas del editor de cada dimensión, por número. */
+export type DimensionRows = Record<number, EditorRow[]>;
+
+export function defaultDimensionName(dimension: number): string {
+  return `Dimensión ${dimension}`;
+}
+
+/** Dimensiones con alguna variable que llega al PLC (siempre la 1). */
+export function usedDimensions(variables: readonly RecipeTemplateVariable[]): number[] {
+  return [
+    ...new Set([
+      1,
+      ...variables
+        .filter((variable) => variable.config.mode !== 'HIDDEN')
+        .map((variable) => variable.config.dimension),
+    ]),
+  ].sort((a, b) => a - b);
+}
+
+/** Variable de bucle de cada dimensión (la primera, si hay varias marcadas). */
+export function repeatVariables(variables: readonly RecipeTemplateVariable[]): Map<number, string> {
+  const result = new Map<number, string>();
+  for (const variable of variables) {
+    const config = applicableConfig(variable.dataType, variable.config);
+    if (config.repeatsDimension && !result.has(config.dimension)) {
+      result.set(config.dimension, variable.signalVariableName);
+    }
+  }
+  return result;
+}
+
+/** Cuántas variables (de cualquier modo) hay en cada dimensión. */
+export function dimensionCounts(variables: readonly RecipeTemplateVariable[]): Map<number, number> {
+  const counts = new Map<number, number>();
+  for (const variable of variables) {
+    counts.set(variable.config.dimension, (counts.get(variable.config.dimension) ?? 0) + 1);
+  }
+  return counts;
+}
+
+export function toDimensionDrafts(settings: readonly RecipeDimensionSettings[]): DimensionDrafts {
+  return Object.fromEntries(
+    settings.map((entry) => [
+      entry.number,
+      { name: entry.name, titleVariable: entry.titleVariable },
+    ]),
+  );
+}
+
+export function toDimensionRows(layouts: readonly RecipeDimensionLayout[]): DimensionRows {
+  return Object.fromEntries(layouts.map((layout) => [layout.dimension, toEditorRows(layout)]));
+}
+
+/** Disposición de cada dimensión para la API (vacías incluidas, sin las que no tienen filas de más). */
+export function toLayouts(rows: DimensionRows): RecipeDimensionLayout[] {
+  return Object.keys(rows)
+    .map(Number)
+    .sort((a, b) => a - b)
+    .map((dimension) => ({ dimension, ...toLayout(rows[dimension] ?? []) }))
+    .filter((layout) => layout.dimension === 1 || layout.rows.length > 0);
+}
+
+/**
+ * Mantiene la disposición al cambiar una variable: la que deja de verse se
+ * quita, la que pasa a verse se coloca al final de la cuadrícula de su
+ * dimensión y la que cambia de dimensión se mueve de una a otra.
+ */
+export function syncPlacement(
+  rows: DimensionRows,
+  previous: RecipeTemplateVariable,
+  next: RecipeTemplateVariable,
+): DimensionRows {
+  const name = next.signalVariableName;
+  const wasVisible = isVisibleMode(previous.config.mode);
+  const isVisible = isVisibleMode(next.config.mode);
+  const from = previous.config.dimension;
+  const to = next.config.dimension;
+  if (wasVisible === isVisible && (from === to || !isVisible)) {
+    return rows;
+  }
+  const result = { ...rows };
+  if (wasVisible) {
+    result[from] = removeVariable(result[from] ?? [], name);
+  }
+  if (isVisible) {
+    result[to] = placeVariable(result[to] ?? [], name);
+  }
+  return result;
+}
+
+/** Dimensiones del formulario (para la vista previa): número, nombre, título y bucle. */
+export function formDimensions(
+  variables: readonly RecipeTemplateVariable[],
+  drafts: DimensionDrafts,
+): RecipeFormDimension[] {
+  const repeats = repeatVariables(variables);
+  return usedDimensions(variables).map((dimension) => ({
+    number: dimension,
+    name:
+      dimension === 1 ? null : drafts[dimension]?.name.trim() || defaultDimensionName(dimension),
+    titleVariable: dimension === 1 ? null : (drafts[dimension]?.titleVariable ?? null),
+    repeatVariable: repeats.get(dimension) ?? null,
+  }));
+}
+
+/**
+ * Variables a las que puede referirse una condición de `variable`: visibles,
+ * de su dimensión o de una anterior, y distintas de ella. Los ciclos se
+ * señalan al validar, no aquí.
+ */
+export function conditionCandidatesFor(
+  variables: readonly RecipeTemplateVariable[],
+  variable: RecipeTemplateVariable,
+): RecipeTemplateVariable[] {
+  return variables.filter(
+    (candidate) =>
+      candidate.signalVariableName !== variable.signalVariableName &&
+      isVisibleMode(candidate.config.mode) &&
+      candidate.config.dimension <= variable.config.dimension,
+  );
+}
+
+/** Variables de las que depende cada una por sus condiciones (sin autorreferencias). */
+export function conditionDependencies(
+  variables: readonly RecipeTemplateVariable[],
+): Map<string, string[]> {
+  return new Map(
+    variables
+      .filter((variable) => isVisibleMode(variable.config.mode))
+      .map((variable) => [
+        variable.signalVariableName,
+        referencedVariables(variable.config.conditionGroups).filter(
+          (name) => name !== variable.signalVariableName,
+        ),
+      ]),
+  );
+}
+
+/** Texto de un ciclo: «A → B → A», con los nombres visibles. */
+export function cycleText(
+  cycle: readonly string[],
+  variables: readonly RecipeTemplateVariable[],
+): string {
+  const byName = new Map(variables.map((variable) => [variable.signalVariableName, variable]));
+  return cycle
+    .map((name) => {
+      const variable = byName.get(name);
+      return variable
+        ? variableLabel({ signalVariableName: name, label: variable.config.label })
+        : name;
+    })
+    .join(' → ');
 }
 
 // ---------------------------------------------------------------------------
@@ -420,7 +635,8 @@ export function addItem(
 /** Cuerpo de `PUT …/recipe-template` y de `…/impact`. */
 export function toTemplateRequest(
   variables: readonly RecipeTemplateVariable[],
-  rows: readonly EditorRow[],
+  rows: DimensionRows,
+  drafts: DimensionDrafts = {},
 ): RecipeTemplateRequest {
   return {
     variables: variables.map((variable) => ({
@@ -428,7 +644,14 @@ export function toTemplateRequest(
       ...applicableConfig(variable.dataType, variable.config),
       ...trimmedTexts(variable.config),
     })),
-    layout: toLayout(rows),
+    dimensions: usedDimensions(variables)
+      .filter((dimension) => dimension > 1)
+      .map((dimension) => ({
+        number: dimension,
+        name: (drafts[dimension]?.name ?? defaultDimensionName(dimension)).trim(),
+        titleVariable: drafts[dimension]?.titleVariable ?? null,
+      })),
+    layouts: toLayouts(rows),
   };
 }
 
@@ -447,14 +670,19 @@ function trimmedTexts(config: RecipeVariableConfig): Partial<RecipeVariableConfi
 /** Lo que verá el formulario de recetas con el borrador actual (pestaña «Vista previa»). */
 export function previewVariableSet(
   variables: readonly RecipeTemplateVariable[],
-  rows: readonly EditorRow[],
+  rows: DimensionRows,
+  drafts: DimensionDrafts = {},
 ): RecipeVariableSet {
   const visible = variables.filter((variable) => isVisibleMode(variable.config.mode));
   return {
     category: null,
     variables: visible.map(previewVariable),
     excludedCount: 0,
-    layout: toLayout(rows),
+    dimensions: formDimensions(variables, drafts),
+    layouts: Object.keys(rows).map((dimension) => ({
+      dimension: Number(dimension),
+      ...toLayout(rows[Number(dimension)] ?? []),
+    })),
     hiddenCount: variables.length - visible.length,
     isTemplateValid: true,
   };
@@ -479,16 +707,20 @@ export type FieldErrors = Partial<Record<RecipeConfigField, string>>;
 export interface TemplateErrors {
   /** Por variable y campo. */
   variables: Record<string, FieldErrors>;
+  /** Por variable y condición (`grupo.condición`), para marcar la condición concreta (spec 27). */
+  conditions: Record<string, Record<string, string>>;
   /** Por fila (id del editor). */
   rows: Record<string, string>;
   /** Por elemento (id del editor). */
   items: Record<string, string>;
   /** Errores generales de la disposición (p. ej. variables sin colocar). */
   layout: string[];
+  /** Por dimensión: nombre, variable de título y disposición (spec 27). */
+  dimensions: Record<number, string[]>;
 }
 
 export function emptyErrors(): TemplateErrors {
-  return { variables: {}, rows: {}, items: {}, layout: [] };
+  return { variables: {}, conditions: {}, rows: {}, items: {}, layout: [], dimensions: {} };
 }
 
 export function variableErrorCount(errors: TemplateErrors): number {
@@ -499,17 +731,27 @@ export function variableErrorCount(errors: TemplateErrors): number {
 }
 
 export function layoutErrorCount(errors: TemplateErrors): number {
-  return Object.keys(errors.rows).length + Object.keys(errors.items).length + errors.layout.length;
+  return (
+    Object.keys(errors.rows).length +
+    Object.keys(errors.items).length +
+    errors.layout.length +
+    Object.values(errors.dimensions).reduce((total, messages) => total + messages.length, 0)
+  );
+}
+
+function addDimensionError(errors: TemplateErrors, dimension: number, message: string): void {
+  errors.dimensions[dimension] = [...(errors.dimensions[dimension] ?? []), message];
 }
 
 /**
- * Valida el borrador antes de guardar (spec 26, mismas reglas que el Backend):
- * valores fijos y por defecto, rangos, longitudes, decimales, opciones y la
- * disposición.
+ * Valida el borrador antes de guardar (specs 26 y 27, mismas reglas que el
+ * Backend): valores fijos y por defecto, rangos, longitudes, decimales,
+ * opciones, bucles, condiciones, dimensiones y la disposición de cada una.
  */
 export function validateTemplateDraft(
   variables: readonly RecipeTemplateVariable[],
-  rows: readonly EditorRow[],
+  rows: DimensionRows,
+  drafts: DimensionDrafts = {},
 ): TemplateErrors {
   const errors = emptyErrors();
   for (const variable of variables) {
@@ -518,7 +760,224 @@ export function validateTemplateDraft(
       errors.variables[variable.signalVariableName] = fieldErrors;
     }
   }
-  const labels = new Map(variables.map((variable) => [variable.signalVariableName, variable]));
+  validateConditions(variables, errors);
+  validateDimensions(variables, drafts, errors);
+  for (const dimension of Object.keys(rows).map(Number)) {
+    validateRows(variables, rows[dimension] ?? [], dimension, errors);
+  }
+  for (const variable of variables) {
+    const placed = (rows[variable.config.dimension] ?? []).some((row) =>
+      row.items.some((item) => item.signalVariableName === variable.signalVariableName),
+    );
+    if (isVisibleMode(variable.config.mode) && !placed) {
+      errors.layout.push(
+        `Falta colocar «${variableLabel(labelSource(variable))}» en ${dimensionText(variable.config.dimension, drafts)}.`,
+      );
+    }
+  }
+  return errors;
+}
+
+/** «la receta» o «Dimensión 2 · Bobinado». */
+export function dimensionText(dimension: number, drafts: DimensionDrafts): string {
+  if (dimension === 1) {
+    return 'la receta';
+  }
+  const name = drafts[dimension]?.name.trim();
+  return name ? `Dimensión ${dimension} · ${name}` : defaultDimensionName(dimension);
+}
+
+function setFieldError(
+  errors: TemplateErrors,
+  name: string,
+  field: RecipeConfigField,
+  message: string,
+): void {
+  if (!errors.variables[name]?.[field]) {
+    errors.variables[name] = { ...errors.variables[name], [field]: message };
+  }
+}
+
+/**
+ * Condiciones (spec 27, "Condiciones"): como mucho 5 grupos de 1 a 10
+ * condiciones; cada una sobre una variable visible de su dimensión o anterior,
+ * con un operador y un valor válidos; sin ciclos; y con condiciones, un valor
+ * cuando está oculta válido.
+ */
+function validateConditions(
+  variables: readonly RecipeTemplateVariable[],
+  errors: TemplateErrors,
+): void {
+  const byName = new Map(variables.map((variable) => [variable.signalVariableName, variable]));
+  for (const variable of variables) {
+    const config = applicableConfig(variable.dataType, variable.config);
+    const groups = variable.config.conditionGroups ?? [];
+    if (!isVisibleMode(config.mode) || groups.length === 0) {
+      continue;
+    }
+    const name = variable.signalVariableName;
+    if (groups.length > MAX_CONDITION_GROUPS) {
+      setFieldError(
+        errors,
+        name,
+        'conditionGroups',
+        `Como mucho ${MAX_CONDITION_GROUPS} alternativas.`,
+      );
+    }
+    groups.forEach((group, groupIndex) => {
+      if (group.conditions.length > MAX_CONDITIONS_PER_GROUP) {
+        setFieldError(
+          errors,
+          name,
+          'conditionGroups',
+          `Como mucho ${MAX_CONDITIONS_PER_GROUP} condiciones por alternativa.`,
+        );
+      }
+      group.conditions.forEach((condition, conditionIndex) => {
+        const message = conditionReferenceError(variable, condition, byName);
+        if (message) {
+          errors.conditions[name] = {
+            ...errors.conditions[name],
+            [`${groupIndex}.${conditionIndex}`]: message,
+          };
+          setFieldError(errors, name, 'conditionGroups', 'Revisa las condiciones marcadas.');
+        }
+      });
+    });
+    if (config.conditionGroups && config.valueWhenHidden === null) {
+      setFieldError(errors, name, 'valueWhenHidden', 'Con condiciones, este valor es obligatorio.');
+    } else if (config.conditionGroups) {
+      const error = recipeValueError(previewVariable(variable), config.valueWhenHidden);
+      if (error) {
+        setFieldError(errors, name, 'valueWhenHidden', error);
+      }
+    }
+  }
+  const cycle = findConditionCycle(conditionDependencies(variables));
+  if (cycle) {
+    const text = `Esta condición crea un ciclo: ${cycleText(cycle, variables)}.`;
+    for (const name of new Set(cycle)) {
+      errors.variables[name] = { ...errors.variables[name], conditionGroups: text };
+    }
+  }
+}
+
+/** Problema de una condición, en el texto que verá el administrador, o `null`. */
+export function conditionReferenceError(
+  variable: RecipeTemplateVariable,
+  condition: ConditionGroup['conditions'][number],
+  byName: ReadonlyMap<string, RecipeTemplateVariable>,
+): string | null {
+  if (condition.signalVariableName === variable.signalVariableName) {
+    return 'Una variable no puede depender de sí misma.';
+  }
+  const referenced = byName.get(condition.signalVariableName);
+  if (!referenced) {
+    return 'Elige una variable.';
+  }
+  if (!isVisibleMode(referenced.config.mode)) {
+    return 'Esa variable no se ve en el formulario: elige una editable o fija y visible.';
+  }
+  if (referenced.config.dimension > variable.config.dimension) {
+    return 'Esa variable está en una dimensión posterior.';
+  }
+  const issue = conditionIssue(condition, previewVariable(referenced));
+  if (issue === 'OPERATOR_NOT_APPLICABLE') {
+    return 'Ese operador no aplica al tipo de la variable.';
+  }
+  return issue === 'INVALID_VALUE' ? 'El valor no es válido para esa variable.' : null;
+}
+
+/**
+ * Bucles y dimensiones (spec 27): una variable de bucle por dimensión, con
+ * dimensión siguiente y variables visibles en ella; dimensiones consecutivas;
+ * nombre de cada dimensión repetida y variable de título válida.
+ */
+function validateDimensions(
+  variables: readonly RecipeTemplateVariable[],
+  drafts: DimensionDrafts,
+  errors: TemplateErrors,
+): void {
+  const reaching = variables.filter((variable) => variable.config.mode !== 'HIDDEN');
+  const repeatByDimension = new Map<number, string>();
+  for (const variable of reaching) {
+    const config = applicableConfig(variable.dataType, variable.config);
+    if (!config.repeatsDimension) {
+      continue;
+    }
+    const name = variable.signalVariableName;
+    const existing = repeatByDimension.get(config.dimension);
+    if (existing) {
+      setFieldError(
+        errors,
+        name,
+        'repeatsDimension',
+        `Ya repite la dimensión ${config.dimension + 1}: «${existing}».`,
+      );
+      continue;
+    }
+    repeatByDimension.set(config.dimension, name);
+    if (
+      config.dimension < MAX_DIMENSIONS &&
+      !variables.some(
+        (other) =>
+          other.config.dimension === config.dimension + 1 && isVisibleMode(other.config.mode),
+      )
+    ) {
+      setFieldError(
+        errors,
+        name,
+        'repeatsDimension',
+        `La dimensión ${config.dimension + 1} no tiene ninguna variable visible.`,
+      );
+    }
+  }
+  for (const variable of reaching) {
+    const dimension = variable.config.dimension;
+    if (dimension > 1 && !repeatByDimension.has(dimension - 1)) {
+      setFieldError(
+        errors,
+        variable.signalVariableName,
+        'dimension',
+        `La dimensión ${dimension - 1} no tiene variable de bucle: marca una con «Repite la dimensión ${dimension}».`,
+      );
+    }
+  }
+  for (const dimension of usedDimensions(variables).filter((number) => number > 1)) {
+    const draft = drafts[dimension];
+    const name = (draft?.name ?? defaultDimensionName(dimension)).trim();
+    if (!name) {
+      addDimensionError(errors, dimension, 'Escribe el nombre de la subreceta.');
+    } else if (name.length > MAX_DIMENSION_NAME_LENGTH) {
+      addDimensionError(errors, dimension, `Máximo ${MAX_DIMENSION_NAME_LENGTH} caracteres.`);
+    }
+    const title = draft?.titleVariable;
+    if (title) {
+      const variable = variables.find((candidate) => candidate.signalVariableName === title);
+      const config = variable ? applicableConfig(variable.dataType, variable.config) : null;
+      if (
+        !config ||
+        config.dimension !== dimension ||
+        !isVisibleMode(config.mode) ||
+        config.conditionGroups !== null
+      ) {
+        addDimensionError(
+          errors,
+          dimension,
+          'La variable para el título debe ser visible, de esta dimensión y sin condiciones.',
+        );
+      }
+    }
+  }
+}
+
+function validateRows(
+  variables: readonly RecipeTemplateVariable[],
+  rows: readonly EditorRow[],
+  dimension: number,
+  errors: TemplateErrors,
+): void {
+  const byName = new Map(variables.map((variable) => [variable.signalVariableName, variable]));
   for (const row of rows) {
     if (rowWidth(row) > LAYOUT_COLUMNS) {
       errors.rows[row.uid] =
@@ -535,17 +994,14 @@ export function validateTemplateDraft(
           errors.items[item.uid] = `Máximo ${limit} caracteres.`;
         }
       }
+      if (item.type === 'VARIABLE') {
+        const variable = byName.get(item.signalVariableName ?? '');
+        if (variable && variable.config.dimension !== dimension) {
+          errors.items[item.uid] = 'Esta variable está en otra dimensión.';
+        }
+      }
     }
   }
-  const placed = new Set(rows.flatMap((row) => row.items.map((item) => item.signalVariableName)));
-  for (const variable of variables) {
-    if (isVisibleMode(variable.config.mode) && !placed.has(variable.signalVariableName)) {
-      errors.layout.push(
-        `Falta colocar «${variableLabel(labelSource(labels.get(variable.signalVariableName)!))}».`,
-      );
-    }
-  }
-  return errors;
 }
 
 function labelSource(variable: RecipeTemplateVariable) {
@@ -632,7 +1088,42 @@ function validateVariable(variable: RecipeTemplateVariable): FieldErrors {
       errors.fixedValue = config.fixedValue === null ? 'Un valor fijo es obligatorio.' : error;
     }
   }
+  const repeatError = repeatVariableError(variable, config);
+  if (repeatError) {
+    errors.repeatsDimension = repeatError;
+  }
   return errors;
+}
+
+/** Variable de bucle (spec 27): rango entre 1 y 50, sin condiciones y con dimensión siguiente. */
+function repeatVariableError(
+  variable: RecipeTemplateVariable,
+  config: RecipeVariableConfig,
+): string | null {
+  if (!config.repeatsDimension) {
+    return null;
+  }
+  if (config.dimension >= MAX_DIMENSIONS) {
+    return `La dimensión ${MAX_DIMENSIONS} no puede repetir otra: es la última.`;
+  }
+  if (config.conditionGroups) {
+    return 'La variable de bucle no puede tener condiciones.';
+  }
+  const range = `entre ${MIN_REPEAT_COUNT} y ${MAX_REPEAT_COUNT}`;
+  if (config.mode === 'FIXED_VISIBLE') {
+    const value = config.fixedValue;
+    return typeof value === 'number' && value >= MIN_REPEAT_COUNT && value <= MAX_REPEAT_COUNT
+      ? null
+      : `El valor fijo de un bucle debe estar ${range}.`;
+  }
+  const min = config.min ?? variable.mappingMin;
+  const max = config.max ?? variable.mappingMax;
+  if (min === null || max === null) {
+    return `Pon un mínimo y un máximo ${range}.`;
+  }
+  return min >= MIN_REPEAT_COUNT && max <= MAX_REPEAT_COUNT
+    ? null
+    : `El mínimo y el máximo deben estar ${range}.`;
 }
 
 function rulesWithoutBrokenFields(
@@ -704,6 +1195,41 @@ const ISSUE_MESSAGES: ReadonlyMap<string, string> = new Map([
   ['TEXT_TOO_LONG', 'Texto demasiado largo.'],
   ['VARIABLE_NOT_VISIBLE', 'Esta variable está oculta: no puede estar en la disposición.'],
   ['VARIABLE_REPEATED', 'Variable repetida en la disposición.'],
+  ['TOO_MANY_ROWS', 'Demasiadas filas.'],
+  ['WRONG_DIMENSION_LAYOUT', 'Esta variable está en otra dimensión.'],
+  ['INVALID_DIMENSION', `La dimensión debe estar entre 1 y ${MAX_DIMENSIONS}.`],
+  ['DIMENSION_GAP', 'La dimensión anterior no tiene variable de bucle.'],
+  ['EMPTY_DIMENSION', 'La dimensión siguiente no tiene ninguna variable visible.'],
+  ['DUPLICATED_REPEAT_VARIABLE', 'Solo puede haber una variable de bucle por dimensión.'],
+  ['INVALID_CONDITION_GROUPS', 'Revisa las alternativas: ni vacías ni demasiadas.'],
+  ['WHEN_HIDDEN_VALUE_REQUIRED', 'Con condiciones, este valor es obligatorio.'],
+  ['INVALID_WHEN_HIDDEN_VALUE', 'El valor cuando está oculta no cumple las reglas.'],
+  ['DIMENSION_NAME_REQUIRED', 'Escribe el nombre de la subreceta.'],
+  ['DIMENSION_NAME_TOO_LONG', `Máximo ${MAX_DIMENSION_NAME_LENGTH} caracteres.`],
+  [
+    'INVALID_TITLE_VARIABLE',
+    'La variable para el título debe ser visible, de esta dimensión y sin condiciones.',
+  ],
+  ['UNUSED_DIMENSION', 'Esta dimensión no tiene variables.'],
+  ['DUPLICATED_DIMENSION', 'Dimensión repetida.'],
+]);
+
+const REPEAT_REASONS: ReadonlyMap<string, string> = new Map([
+  ['NOT_AN_INTEGER', 'Solo una variable entera puede repetir la dimensión siguiente.'],
+  ['INVALID_MODE', 'La variable de bucle debe ser editable o fija y visible.'],
+  ['HAS_CONDITIONS', 'La variable de bucle no puede tener condiciones.'],
+  ['RANGE_REQUIRED', `Pon un mínimo y un máximo entre ${MIN_REPEAT_COUNT} y ${MAX_REPEAT_COUNT}.`],
+  ['OUT_OF_REPEAT_RANGE', `Debe estar entre ${MIN_REPEAT_COUNT} y ${MAX_REPEAT_COUNT}.`],
+  ['NO_NEXT_DIMENSION', `La dimensión ${MAX_DIMENSIONS} no puede repetir otra: es la última.`],
+]);
+
+const CONDITION_REASONS: ReadonlyMap<string, string> = new Map([
+  ['UNKNOWN_VARIABLE', 'Esa variable ya no existe.'],
+  ['LATER_DIMENSION', 'Esa variable está en una dimensión posterior.'],
+  ['REFERENCE_NOT_VISIBLE', 'Esa variable no se ve en el formulario.'],
+  ['SELF_REFERENCE', 'Una variable no puede depender de sí misma.'],
+  ['OPERATOR_NOT_APPLICABLE', 'Ese operador no aplica al tipo de la variable.'],
+  ['INVALID_VALUE', 'El valor no es válido para esa variable.'],
 ]);
 
 /** Mensaje de un problema devuelto por el Backend (`400 INVALID_RECIPE_TEMPLATE`). */
@@ -711,19 +1237,31 @@ export function templateIssueMessage(issue: RecipeTemplateIssue): string {
   if (issue.reason === 'INVALID_RANGE' && issue.rangeReason) {
     return RANGE_REASONS.get(issue.rangeReason) ?? 'Rango no válido.';
   }
+  if (issue.reason === 'INVALID_REPEAT_VARIABLE') {
+    return REPEAT_REASONS.get(issue.repeatReason ?? '') ?? 'Revisa la variable de bucle.';
+  }
+  if (issue.reason === 'INVALID_CONDITION') {
+    return CONDITION_REASONS.get(issue.conditionReason ?? '') ?? 'Revisa esta condición.';
+  }
+  if (issue.reason === 'CONDITION_CYCLE') {
+    return issue.cycle
+      ? `Esta condición crea un ciclo: ${issue.cycle.join(' → ')}.`
+      : 'Las condiciones forman un ciclo.';
+  }
   return ISSUE_MESSAGES.get(issue.reason) ?? 'Revisa este ajuste.';
 }
 
-/** Reparte los problemas del Backend entre variables, filas y elementos del editor. */
+/** Reparte los problemas del Backend entre variables, condiciones, dimensiones, filas y elementos. */
 export function mapServerIssues(
   issues: readonly RecipeTemplateIssue[],
-  rows: readonly EditorRow[],
+  rows: DimensionRows,
 ): TemplateErrors {
   const errors = emptyErrors();
   for (const issue of issues) {
     const message = templateIssueMessage(issue);
     if (issue.row !== undefined) {
-      const row = rows.filter((candidate) => candidate.items.length > 0)[issue.row];
+      const dimensionRows = rows[issue.dimension ?? 1] ?? [];
+      const row = dimensionRows.filter((candidate) => candidate.items.length > 0)[issue.row];
       const item = issue.item !== undefined ? row?.items[issue.item] : undefined;
       if (item) {
         errors.items[item.uid] = message;
@@ -735,11 +1273,18 @@ export function mapServerIssues(
     } else if (issue.reason === 'VARIABLE_NOT_PLACED') {
       errors.layout.push(`Falta colocar «${issue.signalVariableName}».`);
     } else if (issue.signalVariableName) {
-      const field: RecipeConfigField = issue.field ?? 'label';
-      errors.variables[issue.signalVariableName] = {
-        ...errors.variables[issue.signalVariableName],
-        [field]: message,
-      };
+      const name = issue.signalVariableName;
+      if (issue.reason === 'INVALID_CONDITION' && issue.group !== undefined) {
+        errors.conditions[name] = {
+          ...errors.conditions[name],
+          [`${issue.group}.${issue.condition ?? 0}`]: message,
+        };
+      }
+      const field: RecipeConfigField =
+        issue.field ?? (issue.reason === 'CONDITION_CYCLE' ? 'conditionGroups' : 'label');
+      errors.variables[name] = { ...errors.variables[name], [field]: message };
+    } else if (issue.dimension !== undefined) {
+      addDimensionError(errors, issue.dimension, message);
     } else {
       errors.layout.push(message);
     }
@@ -760,14 +1305,33 @@ const STALE_FIELD_LABELS: Partial<Record<RecipeConfigField, string>> = {
   fixedValue: 'el valor fijo',
   label: 'el nombre visible',
   helpText: 'el texto de ayuda',
+  dimension: 'la dimensión',
+  repeatsDimension: 'la variable de bucle',
+  conditionGroups: 'las condiciones',
+  valueWhenHidden: 'el valor cuando está oculta',
 };
+
+/** Campos cuyo valor llega a la máquina: si dejan de valer, bloquean la activación (spec 27). */
+const BLOCKING_FIELDS: readonly RecipeConfigField[] = [
+  'fixedValue',
+  'repeatsDimension',
+  'valueWhenHidden',
+  'dimension',
+];
 
 /** Aviso legible de una configuración guardada que ya no vale. */
 export function staleConfigMessage(stale: StaleTemplateConfig): string {
   const field = STALE_FIELD_LABELS[stale.field] ?? stale.field;
-  return stale.field === 'fixedValue'
-    ? `${stale.signalVariableName}: el valor fijo ya no es válido. Corrígelo para poder activar recetas.`
-    : `${stale.signalVariableName}: ${field} ya no vale y se ignora.`;
+  if (stale.field === 'fixedValue') {
+    return `${stale.signalVariableName}: el valor fijo ya no es válido. Corrígelo para poder activar recetas.`;
+  }
+  if (stale.field === 'conditionGroups') {
+    return `${stale.signalVariableName}: alguna de sus condiciones ya no vale. Se ignoran todas y la variable se ve siempre.`;
+  }
+  if (BLOCKING_FIELDS.includes(stale.field)) {
+    return `${stale.signalVariableName}: ${field} ya no vale. Corrígelo para poder activar recetas.`;
+  }
+  return `${stale.signalVariableName}: ${field} ya no vale y se ignora.`;
 }
 
 /** Texto del diálogo de confirmación cuando guardar deja recetas incompletas. */
