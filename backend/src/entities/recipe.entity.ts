@@ -1,5 +1,6 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
 import { Machine } from './machine.entity';
+import type { RecipeNode } from './recipe-tree.vo';
 import type { RecipeValueEntry } from './recipe.vo';
 
 /**
@@ -35,8 +36,13 @@ export class Recipe {
   @Column({ type: 'text', select: false })
   searchKey: string;
 
+  /** Valores de la dimensión 1 (docs/specs/27-dimensiones-subrecetas.md). */
   @Column({ type: 'jsonb' })
   values: RecipeValueEntry[];
+
+  /** Árbol de subrecetas de las dimensiones 2 a 4 (spec 27); `[]` sin bucles. */
+  @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
+  subrecipes: RecipeNode[];
 
   @Column({ default: false })
   isActivated: boolean;

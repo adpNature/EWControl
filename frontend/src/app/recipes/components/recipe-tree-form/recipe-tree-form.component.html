@@ -1,0 +1,100 @@
+@if (filter.trim()) {
+  <div class="tree-form__results">
+    @for (result of searchResults; track result.variable.signalVariableName + result.breadcrumb) {
+      <div class="tree-form__result">
+        @if (result.breadcrumb) {
+          <p class="tree-form__breadcrumb">{{ result.breadcrumb }}</p>
+        }
+        <ng-container
+          *ngTemplateOutlet="field; context: { $implicit: result.variable, context: result.state }"
+        />
+      </div>
+    } @empty {
+      <p class="text-muted">Ninguna variable coincide con la búsqueda.</p>
+    }
+  </div>
+} @else if (root; as rootState) {
+  <app-recipe-layout
+    [variables]="variablesOf(1)"
+    [layout]="layoutOf(1)"
+    [hiddenNames]="hiddenOf(rootState)"
+    [fieldTemplate]="field"
+    [context]="rootState"
+    [device]="device"
+  />
+  <ng-container *ngTemplateOutlet="level; context: { $implicit: rootState }" />
+}
+
+<ng-template #level let-parent>
+  @if (levelOf(parent); as current) {
+    <section class="tree-form__level" [attr.aria-label]="pluralOf(current.name)">
+      @if (current.mismatch; as mismatch) {
+        <div class="tree-form__notice" role="status">
+          <p class="text-body">
+            Hay {{ mismatch.actual }} y «{{ current.repeatLabel }}» pide {{ mismatch.expected }}.
+          </p>
+          @if (mismatch.actual > mismatch.expected) {
+            <button
+              type="button"
+              class="btn-secondary"
+              (click)="trimRequest.emit({ path: parent.path, count: mismatch.expected })"
+            >
+              Descartar
+              {{
+                mismatch.actual - mismatch.expected === 1
+                  ? 'la última'
+                  : 'las ' + (mismatch.actual - mismatch.expected) + ' últimas'
+              }}
+            </button>
+          }
+        </div>
+      }
+      @if (nodeIssue(parent); as issue) {
+        <p class="form-error">{{ issue }}</p>
+      }
+      @if (current.current; as page) {
+        <app-recipe-subrecipe-pager
+          [name]="current.name"
+          [statuses]="statusesOf(current)"
+          [current]="current.page"
+          [idPrefix]="idPrefix + '-pager-' + key(parent.path)"
+          (pageChange)="setPage(parent, $event)"
+        />
+        <div class="tree-form__page">
+          <div class="tree-form__page-header">
+            <h3 class="tree-form__page-title" tabindex="-1" [id]="titleId(page.path)">
+              {{ page.title }}
+            </h3>
+            @if (current.page > 0) {
+              <button type="button" class="tree-form__link" (click)="copyPrevious.emit(page.path)">
+                Copiar de la anterior
+              </button>
+            }
+          </div>
+          @if (nodeIssue(page); as issue) {
+            <p class="form-error">{{ issue }}</p>
+          }
+          <app-recipe-layout
+            [variables]="variablesOf(current.dimension)"
+            [layout]="layoutOf(current.dimension)"
+            [hiddenNames]="hiddenOf(page)"
+            [fieldTemplate]="field"
+            [context]="page"
+            [device]="device"
+          />
+          <ng-container *ngTemplateOutlet="level; context: { $implicit: page }" />
+        </div>
+      }
+    </section>
+  }
+</ng-template>
+
+<ng-template #field let-variable let-state="context">
+  <app-recipe-value-field
+    [variable]="variable"
+    [value]="valueFor(state, variable)"
+    [error]="errorOf(state, variable)"
+    [idPrefix]="idPrefix + '-' + key(state.path)"
+    (valueChange)="emitValue(state, variable, $event)"
+  />
+</ng-template>

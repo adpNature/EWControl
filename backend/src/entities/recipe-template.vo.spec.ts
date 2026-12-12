@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  EXAMPLE_VARIABLES,
+  exampleConfigs,
+  exampleTemplate,
+  layoutRow,
+  layoutVariable,
+  recipeVariable,
+  templateConfig,
+} from '../../test/support/recipe-example';
+import {
   blankVariableConfig,
-  computeTemplateImpact,
+  buildRecipeForm,
+  conditionCandidates,
   defaultTemplateContent,
   effectiveRules,
   inspectVariableConfig,
@@ -60,7 +70,10 @@ describe('defaultTemplateContent (spec 26, "Receta base por defecto")', () => {
       'EDITABLE',
       'EDITABLE',
     ]);
-    expect(content.layout.rows).toEqual([
+    expect(content.dimensions).toEqual([]);
+    expect(content.layouts).toHaveLength(1);
+    expect(content.layouts[0].dimension).toBe(1);
+    expect(content.layouts[0].rows).toEqual([
       row(v('rEspiras'), v('xSentidoCabezal'), v('iModo')),
       row(v('sNombre')),
     ]);
@@ -300,7 +313,8 @@ describe('validateTemplateContent (spec 26, criterio backend 2)', () => {
       config('iModo', 'HIDDEN'),
       config('sNombre', 'FIXED_VISIBLE', { fixedValue: 'Bobina' }),
     ],
-    layout: { rows: [row(v('rEspiras', 6), v('sNombre', 6))] },
+    dimensions: [],
+    layouts: [{ dimension: 1, rows: [row(v('rEspiras', 6), v('sNombre', 6))] }],
   };
 
   it('una receta base correcta no tiene problemas', () => {
@@ -316,7 +330,8 @@ describe('validateTemplateContent (spec 26, criterio backend 2)', () => {
         config('xSentidoCabezal', 'HIDDEN'),
         config('iModo', 'HIDDEN'),
       ],
-      layout: { rows: [] },
+      dimensions: [],
+      layouts: [{ dimension: 1, rows: [] }],
     };
     expect(validateTemplateContent(content, VARIABLES)).toEqual([
       { signalVariableName: 'rEspiras', reason: 'DUPLICATED' },
@@ -326,25 +341,40 @@ describe('validateTemplateContent (spec 26, criterio backend 2)', () => {
   });
 
   it('junta los problemas de variables y de disposición', () => {
-    const content = { ...valid, layout: { rows: [row(v('rEspiras', 6))] } };
+    const content = { ...valid, layouts: [{ dimension: 1, rows: [row(v('rEspiras', 6))] }] };
     expect(validateTemplateContent(content, VARIABLES)).toEqual([
-      { signalVariableName: 'sNombre', reason: 'VARIABLE_NOT_PLACED' },
+      { dimension: 1, signalVariableName: 'sNombre', reason: 'VARIABLE_NOT_PLACED' },
     ]);
   });
 });
+
+function editableRules(resolved: ReturnType<typeof resolveRecipeTemplate>) {
+  return resolved.variables
+    .filter((entry) => entry.config.mode === 'EDITABLE')
+    .map((entry) => entry.rules);
+}
+
+function namesWithMode(
+  resolved: ReturnType<typeof resolveRecipeTemplate>,
+  modes: RecipeVariableConfig['mode'][],
+) {
+  return resolved.configs
+    .filter((entry) => modes.includes(entry.mode))
+    .map((entry) => entry.signalVariableName);
+}
 
 describe('resolveRecipeTemplate (spec 26)', () => {
   it('sin receta base guardada usa la por defecto: todo editable', () => {
     const resolved = resolveRecipeTemplate(null, VARIABLES);
     expect(resolved.isDefault).toBe(true);
-    expect(resolved.editableRules.map((rule) => rule.signalVariableName)).toEqual([
+    expect(editableRules(resolved).map((rule) => rule.signalVariableName)).toEqual([
       'rEspiras',
       'xSentidoCabezal',
       'iModo',
       'sNombre',
     ]);
     expect(resolved.isValid).toBe(true);
-    expect(resolved.nonEditableNames.size).toBe(0);
+    expect(resolved.dimensions.map((dimension) => dimension.number)).toEqual([1]);
   });
 
   it('separa editables, valores fijos y ocultas', () => {
@@ -361,13 +391,16 @@ describe('resolveRecipeTemplate (spec 26)', () => {
       VARIABLES,
     );
     expect(resolved.isDefault).toBe(false);
-    expect(resolved.editableRules).toEqual([
+    expect(editableRules(resolved)).toEqual([
       { ...ESPIRAS, max: 500, decimals: null, minLength: null, maxLength: null, options: null },
     ]);
-    expect([...resolved.nonEditableNames]).toEqual(['xSentidoCabezal', 'iModo', 'sNombre']);
-    expect(resolved.fixedValues).toEqual([
-      { signalVariableName: 'xSentidoCabezal', value: true },
-      { signalVariableName: 'sNombre', value: 'Bobina' },
+    expect(namesWithMode(resolved, ['FIXED_HIDDEN', 'HIDDEN', 'FIXED_VISIBLE'])).toEqual([
+      'xSentidoCabezal',
+      'iModo',
+      'sNombre',
+    ]);
+    expect(resolved.layouts).toEqual([
+      { dimension: 1, rows: [row(v('rEspiras', 6), v('sNombre', 6))] },
     ]);
   });
 
@@ -385,7 +418,7 @@ describe('resolveRecipeTemplate (spec 26)', () => {
       mode: 'HIDDEN',
     });
     expect(resolved.removedVariables).toEqual(['xBorrada']);
-    expect(resolved.layout.rows).toEqual([row(v('rEspiras'))]);
+    expect(resolved.dimensions[0].layout.rows).toEqual([row(v('rEspiras'))]);
   });
 
   it('ignora la configuración que ya no vale e invalida la receta base si falla un valor fijo', () => {
@@ -399,7 +432,7 @@ describe('resolveRecipeTemplate (spec 26)', () => {
       },
       [ESPIRAS, MODO],
     );
-    expect(resolved.editableRules[0]).toMatchObject({ max: 10000 });
+    expect(editableRules(resolved)[0]).toMatchObject({ max: 10000 });
     expect(resolved.staleConfig).toEqual([
       {
         signalVariableName: 'rEspiras',
@@ -415,7 +448,6 @@ describe('resolveRecipeTemplate (spec 26)', () => {
       },
     ]);
     expect(resolved.isValid).toBe(false);
-    expect(resolved.fixedValues).toEqual([]);
   });
 
   it('coloca al final las variables visibles que falten y quita filas que solo tienen huecos', () => {
@@ -426,7 +458,7 @@ describe('resolveRecipeTemplate (spec 26)', () => {
       },
       [ESPIRAS, MODO],
     );
-    expect(resolved.layout.rows).toEqual([row(v('rEspiras')), row(v('iModo'))]);
+    expect(resolved.layouts[0].rows).toEqual([row(v('rEspiras')), row(v('iModo'))]);
   });
 });
 
@@ -464,43 +496,530 @@ describe('suggestFromComment (spec 26)', () => {
   });
 });
 
-describe('computeTemplateImpact (spec 26, criterio backend 4)', () => {
-  const recipes = [
-    {
-      id: 'a',
-      title: 'Bobina A',
-      isActivated: true,
-      values: [{ signalVariableName: 'rEspiras', value: 800 }],
-    },
-    {
-      id: 'b',
-      title: 'Bobina B',
-      isActivated: false,
-      values: [{ signalVariableName: 'rEspiras', value: 100 }],
-    },
-    { id: 'c', title: 'Ya incompleta', isActivated: false, values: [] },
-  ];
+/** El ejemplo de referencia de la spec 27 con una variable cambiada. */
+function exampleWith(name: string, extra: Partial<RecipeVariableConfig>): RecipeTemplateContent {
+  return exampleTemplate(
+    exampleConfigs().map((entry) =>
+      entry.signalVariableName === name ? { ...entry, ...extra } : entry,
+    ),
+  );
+}
 
-  it('cuenta las recetas completas que dejarían de estarlo, y la activa', () => {
-    const current = [ESPIRAS];
-    const proposed = [{ ...ESPIRAS, max: 500 }];
-    expect(computeTemplateImpact(recipes, current, proposed)).toEqual({
-      recipesBecomingIncomplete: 1,
-      activeRecipeBecomingIncomplete: { id: 'a', title: 'Bobina A' },
-      examples: ['Bobina A'],
+const ONE_CONDITION = [
+  { conditions: [{ signalVariableName: 'xPiramidal', operator: 'EQUALS' as const, value: true }] },
+];
+
+describe('validateTemplateContent: dimensiones y bucles (spec 27, criterio backend 1)', () => {
+  it('el ejemplo de referencia no tiene problemas', () => {
+    expect(validateTemplateContent(exampleTemplate(), EXAMPLE_VARIABLES)).toEqual([]);
+  });
+
+  it('la dimensión va de 1 a 4', () => {
+    const issues = validateTemplateContent(
+      exampleWith('xResetAcumular', { dimension: 5 }),
+      EXAMPLE_VARIABLES,
+    );
+    expect(issues).toContainEqual({
+      signalVariableName: 'xResetAcumular',
+      field: 'dimension',
+      reason: 'INVALID_DIMENSION',
     });
   });
 
-  it('una variable que pasa a editable deja incompletas las recetas sin su valor', () => {
-    const impact = computeTemplateImpact(recipes, [ESPIRAS], [ESPIRAS, MODO]);
-    expect(impact.recipesBecomingIncomplete).toBe(2);
+  it.each([
+    ['NOT_AN_INTEGER', 'rTopeDerecho', { dimension: 1 }],
+    [
+      'INVALID_MODE',
+      'iTipoBobinado',
+      { mode: 'FIXED_HIDDEN' as const, fixedValue: 1, options: null },
+    ],
+    ['HAS_CONDITIONS', 'iTipoBobinado', { conditionGroups: ONE_CONDITION, valueWhenHidden: 0 }],
+    ['RANGE_REQUIRED', 'iTipoBobinado', { options: null }],
+    ['OUT_OF_REPEAT_RANGE', 'iTipoBobinado', { options: null, min: 0, max: 10 }],
+    ['NO_NEXT_DIMENSION', 'iTipoBobinado', { dimension: 4, min: 1, max: 3, options: null }],
+  ])(
+    'una variable de bucle no válida da INVALID_REPEAT_VARIABLE con %s',
+    (repeatReason, name, extra) => {
+      const content = exampleWith(name, { ...extra, repeatsDimension: true });
+      expect(validateTemplateContent(content, EXAMPLE_VARIABLES)).toContainEqual({
+        signalVariableName: name,
+        field: 'repeatsDimension',
+        reason: 'INVALID_REPEAT_VARIABLE',
+        repeatReason,
+      });
+    },
+  );
+
+  it('una variable de bucle fija visible debe valer entre 1 y 50', () => {
+    const fixed = (fixedValue: number) =>
+      exampleWith('iNumBobinados', { mode: 'FIXED_VISIBLE', fixedValue, min: null, max: null });
+    expect(validateTemplateContent(fixed(3), EXAMPLE_VARIABLES)).toEqual([]);
+    expect(validateTemplateContent(fixed(60), EXAMPLE_VARIABLES)).toContainEqual(
+      expect.objectContaining({ repeatReason: 'OUT_OF_REPEAT_RANGE' }),
+    );
   });
 
-  it('ocultar una variable no deja ninguna receta incompleta', () => {
-    expect(computeTemplateImpact(recipes, [ESPIRAS], [])).toEqual({
-      recipesBecomingIncomplete: 0,
-      activeRecipeBecomingIncomplete: null,
-      examples: [],
+  it('como mucho una variable de bucle por dimensión', () => {
+    const content = exampleWith('iTipoBobinado', {
+      min: 1,
+      max: 2,
+      options: [
+        { value: 1, label: 'B' },
+        { value: 2, label: 'C' },
+      ],
+      repeatsDimension: true,
     });
+    expect(validateTemplateContent(content, EXAMPLE_VARIABLES)).toEqual([
+      {
+        signalVariableName: 'iNumBobinados',
+        field: 'repeatsDimension',
+        reason: 'DUPLICATED_REPEAT_VARIABLE',
+      },
+    ]);
+  });
+
+  it('las dimensiones son consecutivas: sin bucle en la anterior hay un hueco', () => {
+    const content = exampleWith('iNumBobinados', { repeatsDimension: false });
+    const issues = validateTemplateContent(content, EXAMPLE_VARIABLES);
+    expect(issues).toContainEqual({
+      signalVariableName: 'sNombreBobinado',
+      field: 'dimension',
+      reason: 'DIMENSION_GAP',
+    });
+    expect(
+      issues.filter((issue) => 'reason' in issue && issue.reason === 'DIMENSION_GAP'),
+    ).toHaveLength(6);
+  });
+
+  it('una variable fija oculta también cuenta para el hueco; una oculta no', () => {
+    const base = exampleConfigs().map((entry) =>
+      entry.dimension === 2
+        ? { ...entry, mode: 'HIDDEN' as const, conditionGroups: null, valueWhenHidden: null }
+        : entry,
+    );
+    const withHiddenOnly: RecipeTemplateContent = {
+      ...exampleTemplate(
+        base.map((entry) =>
+          entry.repeatsDimension ? { ...entry, repeatsDimension: false } : entry,
+        ),
+      ),
+      dimensions: [],
+      layouts: [exampleTemplate().layouts[0]],
+    };
+    expect(validateTemplateContent(withHiddenOnly, EXAMPLE_VARIABLES)).toEqual([]);
+  });
+
+  it('un bucle sin variables visibles en la dimensión siguiente da EMPTY_DIMENSION', () => {
+    const configs = exampleConfigs().map((entry) =>
+      entry.dimension === 2
+        ? {
+            ...entry,
+            mode: 'FIXED_HIDDEN' as const,
+            fixedValue: entry.signalVariableName.startsWith('x')
+              ? true
+              : entry.signalVariableName.startsWith('s')
+                ? 'x'
+                : 1,
+            conditionGroups: null,
+            valueWhenHidden: null,
+          }
+        : entry,
+    );
+    const content = { ...exampleTemplate(configs), layouts: [exampleTemplate().layouts[0]] };
+    expect(validateTemplateContent(content, EXAMPLE_VARIABLES)).toEqual([
+      { signalVariableName: 'iNumBobinados', field: 'repeatsDimension', reason: 'EMPTY_DIMENSION' },
+      { dimension: 2, reason: 'INVALID_TITLE_VARIABLE' },
+    ]);
+  });
+
+  it('cada dimensión repetida necesita un nombre de hasta 40 caracteres y una variable de título válida', () => {
+    const issuesWith = (dimensions: RecipeTemplateContent['dimensions']) =>
+      validateTemplateContent({ ...exampleTemplate(), dimensions }, EXAMPLE_VARIABLES);
+    expect(issuesWith([])).toEqual([{ dimension: 2, reason: 'DIMENSION_NAME_REQUIRED' }]);
+    expect(issuesWith([{ number: 2, name: '  ', titleVariable: null }])).toEqual([
+      { dimension: 2, reason: 'DIMENSION_NAME_REQUIRED' },
+    ]);
+    expect(issuesWith([{ number: 2, name: 'x'.repeat(41), titleVariable: null }])).toEqual([
+      { dimension: 2, reason: 'DIMENSION_NAME_TOO_LONG' },
+    ]);
+    for (const titleVariable of ['sNombreReceta', 'rEspiras', 'xNoExiste']) {
+      expect(issuesWith([{ number: 2, name: 'Bobinado', titleVariable }])).toEqual([
+        { dimension: 2, reason: 'INVALID_TITLE_VARIABLE' },
+      ]);
+    }
+    expect(
+      issuesWith([
+        { number: 2, name: 'Bobinado', titleVariable: null },
+        { number: 2, name: 'Otra', titleVariable: null },
+        { number: 3, name: 'Capa', titleVariable: null },
+        { number: 1, name: 'Receta', titleVariable: null },
+      ]),
+    ).toEqual([
+      { dimension: 2, reason: 'DUPLICATED_DIMENSION' },
+      { dimension: 3, reason: 'UNUSED_DIMENSION' },
+      { dimension: 1, reason: 'UNUSED_DIMENSION' },
+    ]);
+  });
+});
+
+describe('validateTemplateContent: condiciones (spec 27, "Condiciones")', () => {
+  it.each([
+    [
+      'UNKNOWN_VARIABLE',
+      { signalVariableName: 'xNoExiste', operator: 'EQUALS' as const, value: true },
+    ],
+    ['SELF_REFERENCE', { signalVariableName: 'rEspiras', operator: 'GT' as const, value: 1 }],
+    [
+      'REFERENCE_NOT_VISIBLE',
+      { signalVariableName: 'rAceleracion', operator: 'GT' as const, value: 1 },
+    ],
+    [
+      'OPERATOR_NOT_APPLICABLE',
+      { signalVariableName: 'xPiramidal', operator: 'GT' as const, value: 1 },
+    ],
+    [
+      'INVALID_VALUE',
+      { signalVariableName: 'iTipoBobinado', operator: 'EQUALS' as const, value: 7 },
+    ],
+    ['INVALID_VALUE', { signalVariableName: 'iTipoBobinado', operator: 'IN' as const, value: 1 }],
+  ])('una condición no válida da INVALID_CONDITION con %s', (conditionReason, condition) => {
+    const content = exampleWith('rEspiras', {
+      conditionGroups: [
+        { conditions: [{ signalVariableName: 'xPiramidal', operator: 'EQUALS', value: true }] },
+        { conditions: [condition] },
+      ],
+    });
+    expect(validateTemplateContent(content, EXAMPLE_VARIABLES)).toEqual([
+      {
+        signalVariableName: 'rEspiras',
+        field: 'conditionGroups',
+        reason: 'INVALID_CONDITION',
+        conditionReason,
+        group: 1,
+        condition: 0,
+      },
+    ]);
+  });
+
+  it('una condición no puede mirar a una dimensión posterior', () => {
+    const content = exampleWith('xResetAcumular', {
+      conditionGroups: ONE_CONDITION,
+      valueWhenHidden: false,
+    });
+    expect(validateTemplateContent(content, EXAMPLE_VARIABLES)).toContainEqual(
+      expect.objectContaining({
+        signalVariableName: 'xResetAcumular',
+        conditionReason: 'LATER_DIMENSION',
+      }),
+    );
+  });
+
+  it.each([
+    ['TOO_MANY_GROUPS', Array.from({ length: 6 }, () => ONE_CONDITION[0])],
+    ['EMPTY_GROUP', [{ conditions: [] }]],
+    [
+      'TOO_MANY_CONDITIONS',
+      [{ conditions: Array.from({ length: 11 }, () => ONE_CONDITION[0].conditions[0]) }],
+    ],
+  ])('los grupos se limitan: %s', (groupsReason, conditionGroups) => {
+    const content = exampleWith('rEspiras', { conditionGroups });
+    expect(validateTemplateContent(content, EXAMPLE_VARIABLES)).toContainEqual({
+      signalVariableName: 'rEspiras',
+      field: 'conditionGroups',
+      reason: 'INVALID_CONDITION_GROUPS',
+      groupsReason,
+    });
+  });
+
+  it('con condiciones el valor cuando está oculta es obligatorio y válido; sin ellas no aplica', () => {
+    expect(
+      validateTemplateContent(
+        exampleWith('rEspiras', { valueWhenHidden: null }),
+        EXAMPLE_VARIABLES,
+      ),
+    ).toEqual([
+      {
+        signalVariableName: 'rEspiras',
+        field: 'valueWhenHidden',
+        reason: 'WHEN_HIDDEN_VALUE_REQUIRED',
+      },
+    ]);
+    expect(
+      validateTemplateContent(exampleWith('rEspiras', { valueWhenHidden: -1 }), EXAMPLE_VARIABLES),
+    ).toEqual([
+      {
+        signalVariableName: 'rEspiras',
+        field: 'valueWhenHidden',
+        reason: 'INVALID_WHEN_HIDDEN_VALUE',
+        valueReason: 'OUT_OF_RANGE',
+      },
+    ]);
+    expect(
+      validateTemplateContent(
+        exampleWith('rTopeDerecho', { valueWhenHidden: 3 }),
+        EXAMPLE_VARIABLES,
+      ),
+    ).toEqual([
+      { signalVariableName: 'rTopeDerecho', field: 'valueWhenHidden', reason: 'NOT_APPLICABLE' },
+    ]);
+  });
+
+  it('las condiciones no aplican a variables ocultas', () => {
+    const content = exampleWith('rAceleracion', { conditionGroups: ONE_CONDITION });
+    expect(validateTemplateContent(content, EXAMPLE_VARIABLES)).toContainEqual({
+      signalVariableName: 'rAceleracion',
+      field: 'conditionGroups',
+      reason: 'NOT_APPLICABLE',
+    });
+  });
+
+  it('detecta ciclos entre condiciones', () => {
+    const content = exampleWith('xPiramidal', {
+      conditionGroups: [
+        {
+          conditions: [
+            { signalVariableName: 'rPiramidalTramoTopeIzquierdo', operator: 'GT', value: 0 },
+          ],
+        },
+      ],
+      valueWhenHidden: false,
+    });
+    expect(validateTemplateContent(content, EXAMPLE_VARIABLES)).toEqual([
+      {
+        signalVariableName: 'xPiramidal',
+        field: 'conditionGroups',
+        reason: 'CONDITION_CYCLE',
+        cycle: ['xPiramidal', 'rPiramidalTramoTopeIzquierdo', 'xPiramidal'],
+      },
+    ]);
+  });
+});
+
+describe('validateTemplateContent: disposición por dimensión (spec 27)', () => {
+  it('cada variable visible va en la disposición de su dimensión', () => {
+    const [first, second] = exampleTemplate().layouts;
+    const content = {
+      ...exampleTemplate(),
+      layouts: [
+        { ...first, rows: [...first.rows, layoutRow(layoutVariable('rEspiras'))] },
+        {
+          ...second,
+          rows: second.rows.map((row) => ({
+            items: row.items.filter(
+              (item) => item.type !== 'VARIABLE' || item.signalVariableName !== 'rEspiras',
+            ),
+          })),
+        },
+      ],
+    };
+    expect(validateTemplateContent(content, EXAMPLE_VARIABLES)).toEqual([
+      {
+        dimension: 1,
+        row: 2,
+        item: 0,
+        signalVariableName: 'rEspiras',
+        reason: 'WRONG_DIMENSION_LAYOUT',
+      },
+      { dimension: 2, signalVariableName: 'rEspiras', reason: 'VARIABLE_NOT_PLACED' },
+    ]);
+  });
+
+  it('una dimensión sin disposición cuenta como vacía; una disposición duplicada o de una dimensión sin variables se rechaza', () => {
+    const [first, second] = exampleTemplate().layouts;
+    const issues = validateTemplateContent(
+      {
+        ...exampleTemplate(),
+        layouts: [first, first, { dimension: 3, rows: [layoutRow({ type: 'SPACER', span: 3 })] }],
+      },
+      EXAMPLE_VARIABLES,
+    );
+    expect(issues).toContainEqual({ dimension: 1, reason: 'DUPLICATED_DIMENSION' });
+    expect(issues).toContainEqual({ dimension: 3, reason: 'UNUSED_DIMENSION' });
+    expect(issues).toContainEqual({
+      dimension: 2,
+      signalVariableName: 'sNombreBobinado',
+      reason: 'VARIABLE_NOT_PLACED',
+    });
+    expect(second.dimension).toBe(2);
+  });
+});
+
+describe('resolveRecipeTemplate: dimensiones (spec 27)', () => {
+  it('encadena las dimensiones por su variable de bucle, con nombre y disposición', () => {
+    const resolved = resolveRecipeTemplate(exampleTemplate(), EXAMPLE_VARIABLES);
+    expect(resolved.isValid).toBe(true);
+    expect(
+      resolved.dimensions.map(({ layout, ...dimension }) => ({
+        ...dimension,
+        rows: layout.rows.length,
+      })),
+    ).toEqual([
+      { number: 1, name: null, titleVariable: null, repeatVariable: 'iNumBobinados', rows: 2 },
+      {
+        number: 2,
+        name: 'Bobinado',
+        titleVariable: 'sNombreBobinado',
+        repeatVariable: null,
+        rows: 2,
+      },
+    ]);
+  });
+
+  it('una variable de bucle que deja de valer bloquea la activación', () => {
+    const variables = EXAMPLE_VARIABLES.map((entry) =>
+      entry.signalVariableName === 'iNumBobinados' ? { ...entry, dataType: 'Float' } : entry,
+    );
+    const resolved = resolveRecipeTemplate(exampleTemplate(), variables);
+    expect(resolved.isValid).toBe(false);
+    expect(resolved.staleConfig).toContainEqual({
+      signalVariableName: 'iNumBobinados',
+      field: 'repeatsDimension',
+      reason: 'INVALID_REPEAT_VARIABLE',
+      repeatReason: 'NOT_AN_INTEGER',
+    });
+    expect(resolved.dimensions.map((dimension) => dimension.number)).toEqual([1]);
+    expect(resolved.staleConfig).toContainEqual({
+      signalVariableName: 'rEspiras',
+      field: 'dimension',
+      reason: 'DIMENSION_GAP',
+    });
+  });
+
+  it('una condición cuya variable desaparece ignora todos los grupos de la variable', () => {
+    const variables = EXAMPLE_VARIABLES.filter(
+      (entry) => entry.signalVariableName !== 'iTipoBobinado',
+    );
+    const resolved = resolveRecipeTemplate(exampleTemplate(), variables);
+    const tramo = resolved.configs.find(
+      (entry) => entry.signalVariableName === 'rPiramidalTramoTopeIzquierdo',
+    );
+    expect(tramo).toMatchObject({ conditionGroups: null, valueWhenHidden: null });
+    expect(resolved.staleConfig).toContainEqual({
+      signalVariableName: 'rPiramidalTramoTopeIzquierdo',
+      field: 'conditionGroups',
+      reason: 'CONDITION_REFERENCE_INVALID',
+    });
+    expect(resolved.isValid).toBe(true);
+  });
+
+  it('un ciclo de condiciones guardado ignora las condiciones de las variables del ciclo', () => {
+    const configs = exampleConfigs().map((entry) =>
+      entry.signalVariableName === 'xPiramidal'
+        ? {
+            ...entry,
+            conditionGroups: [
+              {
+                conditions: [
+                  {
+                    signalVariableName: 'rPiramidalTramoTopeIzquierdo',
+                    operator: 'GT' as const,
+                    value: 0,
+                  },
+                ],
+              },
+            ],
+            valueWhenHidden: false,
+          }
+        : entry,
+    );
+    const resolved = resolveRecipeTemplate(exampleTemplate(configs), EXAMPLE_VARIABLES);
+    expect(
+      resolved.staleConfig.filter((stale) => stale.reason === 'CONDITION_REFERENCE_INVALID'),
+    ).toEqual([
+      {
+        signalVariableName: 'xPiramidal',
+        field: 'conditionGroups',
+        reason: 'CONDITION_REFERENCE_INVALID',
+      },
+      {
+        signalVariableName: 'rPiramidalTramoTopeIzquierdo',
+        field: 'conditionGroups',
+        reason: 'CONDITION_REFERENCE_INVALID',
+      },
+    ]);
+    expect(
+      resolved.configs
+        .filter((entry) =>
+          ['xPiramidal', 'rPiramidalTramoTopeIzquierdo'].includes(entry.signalVariableName),
+        )
+        .map((entry) => entry.conditionGroups),
+    ).toEqual([null, null]);
+  });
+
+  it('un valor cuando está oculta que deja de valer bloquea la activación', () => {
+    const variables = EXAMPLE_VARIABLES.map((entry) =>
+      entry.signalVariableName === 'rEspiras' ? { ...entry, min: 1 } : entry,
+    );
+    const resolved = resolveRecipeTemplate(exampleTemplate(), variables);
+    expect(resolved.isValid).toBe(false);
+    expect(resolved.staleConfig).toContainEqual({
+      signalVariableName: 'rEspiras',
+      field: 'valueWhenHidden',
+      reason: 'INVALID_WHEN_HIDDEN_VALUE',
+      valueReason: 'OUT_OF_RANGE',
+    });
+  });
+
+  it('una variable de título que deja de valer se ignora', () => {
+    const configs = exampleConfigs().map((entry) =>
+      entry.signalVariableName === 'sNombreBobinado'
+        ? { ...entry, mode: 'HIDDEN' as const }
+        : entry,
+    );
+    const resolved = resolveRecipeTemplate(exampleTemplate(configs), EXAMPLE_VARIABLES);
+    expect(resolved.dimensions[1].titleVariable).toBeNull();
+    expect(resolved.dimensionSettings).toEqual([
+      { number: 2, name: 'Bobinado', titleVariable: null },
+    ]);
+  });
+});
+
+describe('buildRecipeForm (spec 27, criterio backend 9)', () => {
+  it('cada variable lleva su dimensión, su bucle y sus condiciones, sin valueWhenHidden', () => {
+    const form = buildRecipeForm(
+      { category: null, variables: EXAMPLE_VARIABLES, excludedCount: 0 },
+      resolveRecipeTemplate(exampleTemplate(), EXAMPLE_VARIABLES),
+    );
+    const espiras = form.variables.find((entry) => entry.signalVariableName === 'rEspiras');
+    expect(espiras).toMatchObject({ dimension: 2, repeatsDimension: false });
+    expect(espiras?.conditionGroups).toHaveLength(1);
+    expect(espiras).not.toHaveProperty('valueWhenHidden');
+    expect(form.dimensions).toEqual([
+      { number: 1, name: null, titleVariable: null, repeatVariable: 'iNumBobinados' },
+      { number: 2, name: 'Bobinado', titleVariable: 'sNombreBobinado', repeatVariable: null },
+    ]);
+    expect(form.layouts.map((layout) => layout.dimension)).toEqual([1, 2]);
+    expect(form.hiddenCount).toBe(1);
+  });
+});
+
+describe('conditionCandidates (spec 27)', () => {
+  it('las visibles de su dimensión o de una anterior, salvo ella misma', () => {
+    const configs = exampleConfigs();
+    const tramo = configs.find(
+      (entry) => entry.signalVariableName === 'rPiramidalTramoTopeIzquierdo',
+    ) as RecipeVariableConfig;
+    const reset = configs.find(
+      (entry) => entry.signalVariableName === 'xResetAcumular',
+    ) as RecipeVariableConfig;
+    expect(conditionCandidates(tramo, configs)).not.toContain('rPiramidalTramoTopeIzquierdo');
+    expect(conditionCandidates(tramo, configs)).not.toContain('rAceleracion');
+    expect(conditionCandidates(tramo, configs)).toContain('xPiramidal');
+    expect(conditionCandidates(reset, configs)).toEqual([
+      'sNombreReceta',
+      'iTipoBobinado',
+      'iNumBobinados',
+    ]);
+  });
+});
+
+describe('inspectVariableConfig con una variable sin tipo entero', () => {
+  it('una variable de un tipo cualquiera en la dimensión 1 no tiene problemas', () => {
+    expect(
+      inspectVariableConfig(
+        templateConfig('dLargo', 'EDITABLE'),
+        recipeVariable('dLargo', 'Double'),
+      ).issues,
+    ).toEqual([]);
   });
 });

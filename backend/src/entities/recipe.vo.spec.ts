@@ -306,14 +306,14 @@ describe('recipeValueIssue con reglas de la receta base (spec 26)', () => {
     });
   });
 
-  it('un valor de una variable fija u oculta es NOT_EDITABLE', () => {
-    expect(
-      validateRecipeValues(
-        [{ signalVariableName: 'sNombreReceta', value: 'x' }],
-        [],
-        new Set(['sNombreReceta']),
-      ),
-    ).toEqual([{ signalVariableName: 'sNombreReceta', reason: 'NOT_EDITABLE' }]);
+  it('el motivo de un valor de una variable que no está en las reglas lo decide quien llama', () => {
+    const values = [{ signalVariableName: 'sNombreReceta', value: 'x' }];
+    expect(validateRecipeValues(values, [])).toEqual([
+      { signalVariableName: 'sNombreReceta', reason: 'NOT_A_RECIPE_VARIABLE' },
+    ]);
+    expect(validateRecipeValues(values, [], () => 'NOT_EDITABLE')).toEqual([
+      { signalVariableName: 'sNombreReceta', reason: 'NOT_EDITABLE' },
+    ]);
   });
 });
 

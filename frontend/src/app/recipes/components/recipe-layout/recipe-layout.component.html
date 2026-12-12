@@ -24,7 +24,10 @@
             }
             @case ('variable') {
               <ng-container
-                *ngTemplateOutlet="fieldTemplate; context: { $implicit: item.variable }"
+                *ngTemplateOutlet="
+                  fieldTemplate;
+                  context: { $implicit: item.variable, context: context }
+                "
               />
             }
           }

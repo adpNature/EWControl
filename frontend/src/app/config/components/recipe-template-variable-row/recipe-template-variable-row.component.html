@@ -5,6 +5,13 @@
   [attr.aria-labelledby]="id('title')"
 >
   <div class="template-variable__main">
+    <input
+      type="checkbox"
+      class="template-variable__select"
+      [checked]="selected"
+      [attr.aria-label]="'Seleccionar ' + (config.label || name)"
+      (click)="onSelect($event)"
+    />
     <div class="template-variable__identity">
       <h3 class="template-variable__title" [id]="id('title')">
         @if (config.label) {
@@ -44,7 +51,35 @@
         </label>
       }
     </fieldset>
+
+    <div class="form-field template-variable__dimension">
+      <label class="form-label" [for]="id('dimension')">Dimensión</label>
+      <select
+        class="form-input"
+        [id]="id('dimension')"
+        [attr.aria-invalid]="error('dimension') ? true : null"
+        [attr.aria-describedby]="describedBy('dimension')"
+        (change)="onDimension($event)"
+      >
+        @for (number of dimensionNumbers; track number) {
+          <option [value]="number" [selected]="number === dimension">
+            {{ dimensionOption(number) }}
+          </option>
+        }
+      </select>
+      @if (error('dimension')) {
+        <p class="form-error" [id]="id('dimension-error')">{{ error('dimension') }}</p>
+      }
+    </div>
   </div>
+
+  @if (config.repeatsDimension && canRepeat) {
+    <p class="template-variable__meta">
+      <span class="template-variable__chip template-variable__chip--hint"
+        >Repite la dimensión {{ dimension + 1 }}</span
+      >
+    </p>
+  }
 
   @if (isFixed) {
     <div class="template-variable__fixed">
@@ -72,7 +107,7 @@
         [class.template-variable__chevron--open]="expanded()"
         aria-hidden="true"
       ></span>
-      {{ expanded() ? 'Ocultar ajustes' : 'Nombre, ayuda y más ajustes' }}
+      {{ expanded() ? 'Ocultar ajustes' : 'Nombre, ayuda, condiciones y más ajustes' }}
       @if (settingsErrorCount > 0) {
         <span class="template-variable__chip template-variable__chip--error"
           >{{ settingsErrorCount }} {{ settingsErrorCount === 1 ? 'error' : 'errores' }}</span
@@ -359,6 +394,61 @@
               [hideTechnicalName]="true"
               (valueChange)="onDefaultValue($event)"
             />
+          </div>
+        }
+
+        @if (canRepeat) {
+          <div class="template-variable__field template-variable__field--wide">
+            <label class="template-variable__check">
+              <input
+                type="checkbox"
+                [checked]="config.repeatsDimension"
+                [attr.aria-describedby]="describedBy('repeatsDimension', id('repeat-hint'))"
+                (change)="onRepeats($event)"
+              />
+              Repite la dimensión {{ dimension + 1 }}
+            </label>
+            <p class="text-muted" [id]="id('repeat-hint')">
+              Su valor es el número de subrecetas de la dimensión {{ dimension + 1 }}. Necesita
+              mínimo y máximo, entre {{ minRepeat }} y {{ maxRepeat }}.
+            </p>
+            @if (error('repeatsDimension')) {
+              <p class="form-error" [id]="id('repeatsDimension-error')">
+                {{ error('repeatsDimension') }}
+              </p>
+            }
+          </div>
+        }
+
+        @if (applies('conditionGroups') && !config.repeatsDimension) {
+          <div class="template-variable__field template-variable__field--wide">
+            <app-recipe-condition-editor
+              [groups]="config.conditionGroups"
+              [candidates]="candidates"
+              [variables]="allVariables"
+              [errors]="conditionErrors"
+              [idPrefix]="id('conditions')"
+              (groupsChange)="onConditions($event)"
+            />
+            @if (error('conditionGroups')) {
+              <p class="form-error" role="alert">{{ error('conditionGroups') }}</p>
+            }
+          </div>
+        }
+
+        @if (applies('valueWhenHidden') && hasConditions) {
+          <div class="template-variable__field template-variable__field--wide">
+            <app-recipe-value-field
+              [variable]="valueVariable('hidden')"
+              [value]="config.valueWhenHidden"
+              [error]="error('valueWhenHidden')"
+              [idPrefix]="id('when-hidden')"
+              [hideTechnicalName]="true"
+              (valueChange)="onValueWhenHidden($event)"
+            />
+            <p class="text-muted">
+              Es lo que llega a la máquina cuando no se cumple ninguna alternativa.
+            </p>
           </div>
         }
       </div>

@@ -2,9 +2,9 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Machine } from '../../entities/machine.entity';
 import type { RecipeTemplate } from '../../entities/recipe-template.entity';
 import {
-  type RecipeTemplateContent,
   type ResolvedRecipeTemplate,
   resolveRecipeTemplate,
+  type StoredRecipeTemplateContent,
 } from '../../entities/recipe-template.vo';
 import type { Recipe } from '../../entities/recipe.entity';
 import { buildRecipeVariableSet, type RecipeVariableSet } from '../../entities/recipe.vo';
@@ -97,6 +97,10 @@ export class RecipeAccessResolver {
 }
 
 /** Contenido de una receta base guardada, o `null` si no hay (se usa la por defecto). */
-export function templateContentOf(template: RecipeTemplate | null): RecipeTemplateContent | null {
-  return template ? { variables: template.variables, layout: template.layout } : null;
+export function templateContentOf(
+  template: RecipeTemplate | null,
+): StoredRecipeTemplateContent | null {
+  return template
+    ? { variables: template.variables, dimensions: template.dimensions, layouts: template.layouts }
+    : null;
 }

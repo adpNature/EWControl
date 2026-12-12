@@ -5,7 +5,7 @@ import type { RecipeTemplateContent } from '../../../../entities/recipe-template
 import type { IRecipeTemplateRepository } from '../../../../use-cases/recipes/ports/recipe-template-repository.port';
 import { TransactionContext } from '../../../../use-cases/seed-demo-environment/ports/transaction-context';
 
-/** docs/specs/26-receta-base.md: receta base en PostgreSQL (tabla `recipe_templates`). */
+/** docs/specs/26-receta-base.md y 27: receta base en PostgreSQL (tabla `recipe_templates`). */
 @Injectable()
 export class RecipeTemplateTypeOrmRepository implements IRecipeTemplateRepository {
   findByMachineId(machineId: string, ctx: TransactionContext): Promise<RecipeTemplate | null> {
@@ -29,7 +29,8 @@ export class RecipeTemplateTypeOrmRepository implements IRecipeTemplateRepositor
         .values({
           machineId,
           variables: content.variables,
-          layout: content.layout,
+          dimensions: content.dimensions,
+          layouts: content.layouts,
           version: 1,
           createdAt: by.at,
           updatedAt: by.at,
@@ -47,7 +48,8 @@ export class RecipeTemplateTypeOrmRepository implements IRecipeTemplateRepositor
       .update(RecipeTemplate)
       .set({
         variables: content.variables,
-        layout: content.layout,
+        dimensions: content.dimensions,
+        layouts: content.layouts,
         updatedAt: by.at,
         updatedByEmail: by.actorEmail,
         version: () => 'version + 1',

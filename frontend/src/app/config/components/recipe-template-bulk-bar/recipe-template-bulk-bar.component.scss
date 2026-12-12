@@ -1,0 +1,115 @@
+@use 'breakpoints' as *;
+
+// Barra de acciones sobre la selección (spec 27). La fija la página que la
+// aloja (el pie de la receta base): un sticky aquí no tendría recorrido, porque
+// el host mide lo mismo que la barra. Con un panel abierto se desplaza por
+// dentro para no tapar toda la lista.
+.bulk-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  max-height: 60vh;
+  overflow-y: auto;
+  border: 1px solid var(--primary-color);
+  border-radius: var(--border-radius-md);
+  padding: var(--spacing-md);
+  background: var(--background-color);
+}
+
+.bulk-bar__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.bulk-bar__title {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: 500;
+}
+
+.bulk-bar__tabs,
+.bulk-bar__actions,
+.bulk-bar__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+}
+
+.bulk-bar__row {
+  flex-direction: column;
+
+  @include respond(md) {
+    flex-direction: row;
+    align-items: flex-end;
+  }
+}
+
+.bulk-bar__tab {
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius-md);
+  padding: var(--spacing-xs) var(--spacing-md);
+  background: var(--surface-color);
+  color: var(--text-color);
+  cursor: pointer;
+
+  &[aria-expanded='true'] {
+    border-color: var(--primary-color);
+    background: var(--info-background);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--primary-color);
+    outline-offset: 2px;
+  }
+}
+
+.bulk-bar__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  border-top: 1px solid var(--border-color);
+  padding-top: var(--spacing-sm);
+}
+
+.bulk-bar__choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  margin: 0;
+  border: none;
+  padding: 0;
+}
+
+.bulk-bar__choice {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.bulk-bar__link {
+  border: none;
+  padding: 0;
+  background: none;
+  color: var(--primary-color);
+  text-decoration: underline;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--primary-color);
+    outline-offset: 2px;
+  }
+}
+
+.bulk-bar__summary {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted-color);
+
+  &:empty {
+    display: none;
+  }
+}

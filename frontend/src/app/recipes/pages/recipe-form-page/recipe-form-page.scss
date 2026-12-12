@@ -149,6 +149,31 @@
   font-weight: 400;
 }
 
+.recipe-form-page__effective-subrecipe {
+  margin-top: var(--spacing-sm);
+  padding-left: var(--spacing-md);
+  border-left: 3px solid var(--border-color);
+}
+
+.recipe-form-page__notice-place {
+  margin: var(--spacing-sm) 0 0;
+}
+
+.recipe-form-page__link {
+  border: none;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid currentcolor;
+    outline-offset: 2px;
+  }
+}
+
 .recipe-form-page__actions {
   display: flex;
   flex-wrap: wrap;

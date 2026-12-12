@@ -35,9 +35,13 @@ const CONTENT: RecipeTemplateContent = {
     templateConfig('rEspiras', 'EDITABLE', { max: 400 }),
     templateConfig('xSentidoCabezal', 'HIDDEN'),
   ],
-  layout: {
-    rows: [{ items: [{ type: 'VARIABLE', span: 12, signalVariableName: 'rEspiras' }] }],
-  },
+  dimensions: [],
+  layouts: [
+    {
+      dimension: 1,
+      rows: [{ items: [{ type: 'VARIABLE', span: 12, signalVariableName: 'rEspiras' }] }],
+    },
+  ],
 };
 
 describe('GetRecipeTemplateUseCase (spec 26, criterio backend 1)', () => {
@@ -65,7 +69,8 @@ describe('GetRecipeTemplateUseCase (spec 26, criterio backend 1)', () => {
         isUnconfigured: false,
         suggestedOptions: null,
         suggestedBooleanLabels: null,
-        config: expect.objectContaining({ mode: 'EDITABLE', label: null }),
+        conditionCandidates: ['xSentidoCabezal'],
+        config: expect.objectContaining({ mode: 'EDITABLE', label: null, dimension: 1 }),
       }),
       expect.objectContaining({
         signalVariableName: 'xSentidoCabezal',
@@ -73,7 +78,8 @@ describe('GetRecipeTemplateUseCase (spec 26, criterio backend 1)', () => {
       }),
     ]);
     expect(view.variables[0].config).not.toHaveProperty('signalVariableName');
-    expect(view.layout.rows).toHaveLength(1);
+    expect(view.dimensions).toEqual([]);
+    expect(view.layouts).toEqual([{ dimension: 1, rows: [expect.anything()] }]);
   });
 
   it('con receta base guardada devuelve su versión, autor y configuración', async () => {
@@ -156,7 +162,8 @@ describe('SaveRecipeTemplateUseCase (spec 26, criterios backend 2 y 3)', () => {
     const { fakes, useCase } = createUseCase();
     const content: RecipeTemplateContent = {
       variables: [templateConfig('rEspiras', 'FIXED_VISIBLE')],
-      layout: { rows: [] },
+      dimensions: [],
+      layouts: [{ dimension: 1, rows: [] }],
     };
 
     const error = await useCase
@@ -167,9 +174,52 @@ describe('SaveRecipeTemplateUseCase (spec 26, criterios backend 2 y 3)', () => {
     expect((error as InvalidRecipeTemplateError).issues).toEqual([
       { signalVariableName: 'rEspiras', field: 'fixedValue', reason: 'FIXED_VALUE_REQUIRED' },
       { signalVariableName: 'xSentidoCabezal', reason: 'MISSING' },
-      { signalVariableName: 'rEspiras', reason: 'VARIABLE_NOT_PLACED' },
+      { dimension: 1, signalVariableName: 'rEspiras', reason: 'VARIABLE_NOT_PLACED' },
     ]);
     expect(fakes.recipeTemplateRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('guarda las dimensiones y las condiciones y las devuelve en la vista (spec 27)', async () => {
+    const { fakes, useCase } = createUseCase();
+    const content: RecipeTemplateContent = {
+      ...CONTENT,
+      variables: [
+        templateConfig('rEspiras', 'EDITABLE', {
+          max: 400,
+          conditionGroups: [
+            {
+              conditions: [
+                { signalVariableName: 'xSentidoCabezal', operator: 'EQUALS', value: true },
+              ],
+            },
+          ],
+          valueWhenHidden: 0,
+        }),
+        templateConfig('xSentidoCabezal', 'EDITABLE'),
+      ],
+      layouts: [
+        {
+          dimension: 1,
+          rows: [
+            {
+              items: [
+                { type: 'VARIABLE', span: 6, signalVariableName: 'xSentidoCabezal' },
+                { type: 'VARIABLE', span: 6, signalVariableName: 'rEspiras' },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const view = await useCase.execute({ ...REF, content, version: 0, actorEmail: 'admin@x' });
+
+    expect(fakes.recipeTemplateRepository.save.mock.calls[0][2]).toEqual(content);
+    expect(view.variables[0].config).toMatchObject({
+      conditionGroups: content.variables[0].conditionGroups,
+      valueWhenHidden: 0,
+    });
+    expect(view.staleConfig).toEqual([]);
   });
 
   it('sin variables de receta no se puede guardar', async () => {
@@ -213,7 +263,10 @@ describe('PreviewRecipeTemplateImpactUseCase (spec 26, criterio backend 4)', () 
 
   it('valida la receta base propuesta igual que al guardar', async () => {
     await expect(
-      createUseCase().execute({ ...REF, content: { ...CONTENT, layout: { rows: [] } } }),
+      createUseCase().execute({
+        ...REF,
+        content: { ...CONTENT, layouts: [{ dimension: 1, rows: [] }] },
+      }),
     ).rejects.toBeInstanceOf(InvalidRecipeTemplateError);
   });
 });
@@ -248,13 +301,14 @@ describe('Recetas con receta base (spec 26)', () => {
           { signalVariableName: 'rEspiras', value: 600 },
           { signalVariableName: 'xSentidoCabezal', value: true },
         ],
+        subrecipes: [],
       })
       .catch((caught: unknown) => caught);
 
     expect(error).toMatchObject({
       issues: [
-        { signalVariableName: 'rEspiras', reason: 'OUT_OF_RANGE', min: 0, max: 500 },
-        { signalVariableName: 'xSentidoCabezal', reason: 'NOT_EDITABLE' },
+        { path: [], signalVariableName: 'rEspiras', reason: 'OUT_OF_RANGE', min: 0, max: 500 },
+        { path: [], signalVariableName: 'xSentidoCabezal', reason: 'NOT_EDITABLE' },
       ],
     });
   });
@@ -273,15 +327,19 @@ describe('Recetas con receta base (spec 26)', () => {
       actorEmail: 'op@x',
       title: 'Nueva',
       values: [{ signalVariableName: 'rEspiras', value: 300 }],
+      subrecipes: [],
     });
 
     expect(fakes.recipeRepository.create.mock.calls[0][0]).toMatchObject({
       values: [{ signalVariableName: 'rEspiras', value: 300 }],
     });
-    expect(view.effectiveValues).toEqual([
-      { signalVariableName: 'rEspiras', value: 300, source: 'RECIPE' },
-      { signalVariableName: 'xSentidoCabezal', value: true, source: 'FIXED' },
-    ]);
+    expect(view.effectiveValues).toEqual({
+      values: [
+        { signalVariableName: 'rEspiras', value: 300, source: 'RECIPE' },
+        { signalVariableName: 'xSentidoCabezal', value: true, source: 'FIXED' },
+      ],
+      subrecipes: [],
+    });
   });
 
   it('un valor de una variable que pasó a fija se ignora sin dejar la receta incompleta', async () => {
@@ -293,7 +351,9 @@ describe('Recetas con receta base (spec 26)', () => {
 
     expect(view).toMatchObject({
       isComplete: true,
-      ignoredValues: [{ signalVariableName: 'xSentidoCabezal', value: false }],
+      ignoredValues: [
+        { path: [], signalVariableName: 'xSentidoCabezal', value: false, reason: 'NOT_EDITABLE' },
+      ],
     });
     const page = await new ListRecipesUseCase(
       fakes.access,

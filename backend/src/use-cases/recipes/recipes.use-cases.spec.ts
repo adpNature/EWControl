@@ -161,6 +161,7 @@ describe('CreateRecipeUseCase (criterios backend 3 y 4)', () => {
     description: '  Cliente Norte ',
     // En otro orden: se guardan en el de la GVL.
     values: [...VALUES].reverse(),
+    subrecipes: [],
   };
 
   it('guarda título y descripción recortados, claves normalizadas y valores en el orden de la GVL', async () => {
@@ -176,6 +177,7 @@ describe('CreateRecipeUseCase (criterios backend 3 y 4)', () => {
         description: 'Cliente Norte',
         searchKey: 'bobina a\ncliente norte',
         values: VALUES,
+        subrecipes: [],
         actorEmail: 'operador@ewcontrol.local',
         at: NOW,
       },
@@ -203,9 +205,20 @@ describe('CreateRecipeUseCase (criterios backend 3 y 4)', () => {
     await expect(promise).rejects.toBeInstanceOf(InvalidRecipeValuesError);
     await expect(promise).rejects.toMatchObject({
       issues: [
-        { signalVariableName: 'rEspiras', reason: 'OUT_OF_RANGE', min: 0, max: 10000 },
-        { signalVariableName: 'xSentidoCabezal', reason: 'MISSING' },
+        { path: [], signalVariableName: 'rEspiras', reason: 'OUT_OF_RANGE', min: 0, max: 10000 },
+        { path: [], signalVariableName: 'xSentidoCabezal', reason: 'MISSING' },
       ],
+    });
+    expect(fakes.recipeRepository.create).not.toHaveBeenCalled();
+  });
+
+  it('sin bucle en la receta base no admite subrecetas (spec 27)', async () => {
+    const { fakes, useCase } = createUseCase();
+
+    const promise = useCase.execute({ ...INPUT, subrecipes: [{ values: [], subrecipes: [] }] });
+
+    await expect(promise).rejects.toMatchObject({
+      issues: [{ path: [], reason: 'UNEXPECTED_SUBRECIPES' }],
     });
     expect(fakes.recipeRepository.create).not.toHaveBeenCalled();
   });
@@ -257,6 +270,7 @@ describe('UpdateRecipeUseCase (criterios backend 4 y 7)', () => {
     actorEmail: 'demo@ewcontrol.local',
     title: 'Bobina 120',
     values: VALUES,
+    subrecipes: [],
     version: 3,
   };
 
@@ -268,7 +282,12 @@ describe('UpdateRecipeUseCase (criterios backend 4 y 7)', () => {
     expect(fakes.recipeRepository.update).toHaveBeenCalledWith(
       'recipe-1',
       3,
-      expect.objectContaining({ title: 'Bobina 130', titleKey: 'bobina 130', at: NOW }),
+      expect.objectContaining({
+        title: 'Bobina 130',
+        titleKey: 'bobina 130',
+        subrecipes: [],
+        at: NOW,
+      }),
       FAKE_CTX,
     );
     expect(view.version).toBe(4);

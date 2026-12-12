@@ -11,6 +11,9 @@ const AUTO_DISMISS_MS: Record<ToastType, number> = {
   danger: 8000,
 };
 
+/** Un toast con acción dura más, para dar tiempo a pulsarla (WCAG 2.2.1). */
+const ACTION_DISMISS_MS = 10000;
+
 let nextToastId = 0;
 
 /**
@@ -41,9 +44,21 @@ export class ToastService {
 
     this.timers.set(
       id,
-      setTimeout(() => this.dismiss(id), AUTO_DISMISS_MS[request.type]),
+      setTimeout(
+        () => this.dismiss(id),
+        request.action
+          ? Math.max(ACTION_DISMISS_MS, AUTO_DISMISS_MS[request.type])
+          : AUTO_DISMISS_MS[request.type],
+      ),
     );
     return id;
+  }
+
+  /** Ejecuta la acción de un toast y lo cierra. */
+  runAction(id: number): void {
+    const toast = this.toastsSignal().find((candidate) => candidate.id === id);
+    this.dismiss(id);
+    toast?.action?.run();
   }
 
   dismiss(id: number): void {

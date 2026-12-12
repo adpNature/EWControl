@@ -1,4 +1,5 @@
 import type { Recipe } from '../../../entities/recipe.entity';
+import type { RecipeNode } from '../../../entities/recipe-tree.vo';
 import type { RecipeValueEntry } from '../../../entities/recipe.vo';
 import type { TransactionContext } from '../../seed-demo-environment/ports/transaction-context';
 
@@ -10,7 +11,10 @@ export type RecipeContent = {
   titleKey: string;
   description: string | null;
   searchKey: string;
+  /** Valores de la dimensión 1. */
   values: RecipeValueEntry[];
+  /** Subrecetas (docs/specs/27-dimensiones-subrecetas.md). */
+  subrecipes: RecipeNode[];
 };
 
 export type RecipeListQuery = {

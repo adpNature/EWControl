@@ -11,7 +11,9 @@
   flex-direction: column;
   gap: var(--spacing-sm);
 
-  @include respond(lg) {
+  // En lg la línea de «Última modificación» (fecha y correo) aún no cabe al
+  // lado del título sin estrechar la descripción a pocas palabras por línea.
+  @include respond(xl) {
     flex-direction: row;
     align-items: flex-start;
     justify-content: space-between;
@@ -25,8 +27,15 @@
   max-width: 48rem;
 }
 
+// Debajo del título se parte como cualquier texto, y el correo, si es largo,
+// por donde haga falta: si no, se sale de la tarjeta en el móvil. Solo al lado
+// del título (xl) va en una sola línea.
 .template-page__saved {
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+
+  @include respond(xl) {
+    white-space: nowrap;
+  }
 }
 
 // Resumen: cuántas variables hay en cada modo, con el color de su modo.
@@ -356,8 +365,43 @@
   }
 }
 
+// Con variables seleccionadas el pie lleva la barra de acciones (spec 27) y
+// queda fijo también en el móvil: si no, la barra acabaría al final de la lista.
+.template-page__footer--selecting {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--background-color);
+}
+
 .template-page__actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--spacing-sm);
+}
+
+// Selección múltiple y dimensiones (spec 27).
+.template-page__select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  font-weight: 500;
+}
+
+.template-page__dimensions {
+  flex-wrap: wrap;
+}
+
+.template-page__dimension-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+
+  @include respond(md) {
+    flex-direction: row;
+
+    > .form-field {
+      flex: 1;
+    }
+  }
 }

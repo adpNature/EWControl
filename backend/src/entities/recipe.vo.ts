@@ -54,6 +54,7 @@ export type RecipeValueIssueReason =
   | 'MISSING'
   | 'NOT_A_RECIPE_VARIABLE'
   | 'NOT_EDITABLE'
+  | 'WRONG_DIMENSION'
   | 'DUPLICATED'
   | 'TYPE_MISMATCH'
   | 'OUT_OF_RANGE'
@@ -213,14 +214,16 @@ export function hasAtMostDecimals(value: number, decimals: number): boolean {
 /**
  * Valida los valores de una receta al crearla o editarla (spec 25, criterio
  * backend 4; spec 26, criterio backend 6): un valor válido para **cada**
- * variable editable, sin variables de más ni repetidas. Un valor de una variable
- * de receta que no es editable (fija u oculta) da `NOT_EDITABLE`. Devuelve todos
- * los problemas, no solo el primero.
+ * variable editable, sin variables de más ni repetidas. El motivo de un valor de
+ * una variable que no está en `rules` lo decide `unknownReason` (por defecto
+ * `NOT_A_RECIPE_VARIABLE`; la receta base usa `NOT_EDITABLE` para las fijas u
+ * ocultas y la spec 27 `WRONG_DIMENSION`). Devuelve todos los problemas, no solo el primero.
  */
 export function validateRecipeValues(
   values: readonly RecipeValueEntry[],
   rules: readonly RecipeValueRules[],
-  nonEditableNames: ReadonlySet<string> = new Set(),
+  unknownReason: (signalVariableName: string) => RecipeValueIssueReason = () =>
+    'NOT_A_RECIPE_VARIABLE',
 ): RecipeValueIssue[] {
   const issues: RecipeValueIssue[] = [];
   const byName = new Map(rules.map((rule) => [rule.signalVariableName, rule]));
@@ -233,10 +236,7 @@ export function validateRecipeValues(
     seen.add(signalVariableName);
     const rule = byName.get(signalVariableName);
     if (!rule) {
-      issues.push({
-        signalVariableName,
-        reason: nonEditableNames.has(signalVariableName) ? 'NOT_EDITABLE' : 'NOT_A_RECIPE_VARIABLE',
-      });
+      issues.push({ signalVariableName, reason: unknownReason(signalVariableName) });
       continue;
     }
     const issue = recipeValueIssue(rule, value);

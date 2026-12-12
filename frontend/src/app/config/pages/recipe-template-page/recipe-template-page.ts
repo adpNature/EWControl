@@ -1,15 +1,23 @@
 import { DatePipe } from '@angular/common';
-import { Component, ElementRef, OnInit, computed, inject, signal } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  OnInit,
+  computed,
+  inject,
+  linkedSignal,
+  signal,
+} from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { ApiError } from '../../../core/http/api-error.model';
 import { ConfirmDialogComponent } from '../../../shared/ui/confirm-dialog/confirm-dialog.component';
 import { ToastService } from '../../../shared/ui/toast/toast.service';
 import { RecipeTemplateApiService } from '../../../recipes/adapters/recipe-template-api.service';
+import { RecipeLayoutDevice } from '../../../recipes/components/recipe-layout/recipe-layout.component';
 import {
-  RecipeLayoutComponent,
-  RecipeLayoutDevice,
-} from '../../../recipes/components/recipe-layout/recipe-layout.component';
-import { RecipeValueFieldComponent } from '../../../recipes/components/recipe-value-field/recipe-value-field.component';
+  RecipeTreeFormComponent,
+  TreeValueChange,
+} from '../../../recipes/components/recipe-tree-form/recipe-tree-form.component';
 import {
   RecipeTemplate,
   RecipeTemplateImpact,
@@ -17,34 +25,56 @@ import {
   RecipeTemplateVariable,
   RecipeVariableMode,
 } from '../../../recipes/entities/recipe-template.model';
-import { RecipeValue, RecipeVariable } from '../../../recipes/entities/recipe.model';
-import { initialValue, variableLabel } from '../../../recipes/use-cases/recipe-rules';
+import { RecipePath } from '../../../recipes/entities/recipe.model';
+import { variableLabel } from '../../../recipes/use-cases/recipe-rules';
+import { bulkSummary, undoBulk, BulkResult } from '../../../recipes/use-cases/recipe-template-bulk';
 import {
+  DimensionDrafts,
+  DimensionRows,
   EditorRow,
+  MAX_DIMENSION_NAME_LENGTH,
   MODE_OPTIONS,
   TemplateErrors,
+  conditionCandidatesFor,
+  defaultDimensionName,
+  dimensionCounts,
   emptyErrors,
   impactMessage,
   isVisibleMode,
   layoutErrorCount,
   mapServerIssues,
   modeCounts,
-  placeVariable,
   previewVariableSet,
-  removeVariable,
   staleConfigMessage,
+  syncPlacement,
   templateErrorMessage,
-  toEditorRows,
+  toDimensionDrafts,
+  toDimensionRows,
   toTemplateRequest,
+  usedDimensions,
   validateTemplateDraft,
   variableErrorCount,
+  withDimensionDefaults,
 } from '../../../recipes/use-cases/recipe-template-rules';
+import {
+  flattenTree,
+  previewDraft,
+  setNodeValue,
+  copyPrevious,
+  toFormModel,
+  trimSubrecipes,
+} from '../../../recipes/use-cases/recipe-tree';
 import { HasUnsavedChanges } from '../../../recipes/use-cases/unsaved-recipe-changes.guard';
 import { RecipeLayoutEditorComponent } from '../../components/recipe-layout-editor/recipe-layout-editor.component';
+import {
+  BulkApplied,
+  RecipeTemplateBulkBarComponent,
+} from '../../components/recipe-template-bulk-bar/recipe-template-bulk-bar.component';
 import { RecipeTemplateVariableRowComponent } from '../../components/recipe-template-variable-row/recipe-template-variable-row.component';
 
 type Tab = 'variables' | 'layout' | 'preview';
 type ModeFilter = 'ALL' | 'UNCONFIGURED' | RecipeVariableMode;
+type DimensionFilter = 'ALL' | number;
 
 const TABS: readonly { id: Tab; label: string }[] = [
   { id: 'variables', label: 'Variables' },
@@ -63,6 +93,9 @@ const DEVICES: readonly { id: RecipeLayoutDevice; label: string }[] = [
  * decide qué variables aparecen en el formulario de recetas, cuáles tienen un
  * valor fijo, sus reglas y cómo se colocan, y lo comprueba en la vista previa.
  * Antes de guardar se calcula cuántas recetas quedarían incompletas.
+ * docs/specs/27-dimensiones-subrecetas.md añade la dimensión de cada variable,
+ * las variables de bucle, las condiciones, la selección múltiple con acciones
+ * en bloque (con «Deshacer») y una disposición por dimensión.
  */
 @Component({
   selector: 'app-recipe-template-page',
@@ -71,9 +104,9 @@ const DEVICES: readonly { id: RecipeLayoutDevice; label: string }[] = [
     RouterLink,
     ConfirmDialogComponent,
     RecipeTemplateVariableRowComponent,
+    RecipeTemplateBulkBarComponent,
     RecipeLayoutEditorComponent,
-    RecipeLayoutComponent,
-    RecipeValueFieldComponent,
+    RecipeTreeFormComponent,
   ],
   providers: [DatePipe],
   templateUrl: './recipe-template-page.html',
@@ -90,17 +123,23 @@ export class RecipeTemplatePage implements OnInit, HasUnsavedChanges {
   readonly tabs = TABS;
   readonly devices = DEVICES;
   readonly modeOptions = MODE_OPTIONS;
+  readonly maxDimensionName = MAX_DIMENSION_NAME_LENGTH;
 
   readonly loading = signal(true);
   readonly loadError = signal<string | null>(null);
   readonly template = signal<RecipeTemplate | null>(null);
   readonly variables = signal<RecipeTemplateVariable[]>([]);
-  readonly rows = signal<EditorRow[]>([]);
+  readonly rows = signal<DimensionRows>({ [1]: [] });
+  readonly dimensionDrafts = signal<DimensionDrafts>({});
   readonly activeTab = signal<Tab>('variables');
+  readonly activeDimension = signal(1);
   readonly filter = signal('');
   readonly modeFilter = signal<ModeFilter>('ALL');
+  readonly dimensionFilter = signal<DimensionFilter>('ALL');
   readonly device = signal<RecipeLayoutDevice>('desktop');
-  readonly previewValues = signal<Record<string, RecipeValue | null>>({});
+  /** Variables seleccionadas; se mantienen al cambiar de filtro (spec 27). */
+  readonly selected = signal<ReadonlySet<string>>(new Set());
+  private lastToggled: string | null = null;
 
   readonly submitted = signal(false);
   readonly saving = signal(false);
@@ -122,7 +161,9 @@ export class RecipeTemplatePage implements OnInit, HasUnsavedChanges {
     if (this.serverErrors()) {
       return this.serverErrors()!;
     }
-    return this.submitted() ? validateTemplateDraft(this.variables(), this.rows()) : emptyErrors();
+    return this.submitted()
+      ? validateTemplateDraft(this.variables(), this.rows(), this.dimensionDrafts())
+      : emptyErrors();
   });
 
   readonly variableErrors = computed(() => variableErrorCount(this.errors()));
@@ -131,7 +172,11 @@ export class RecipeTemplatePage implements OnInit, HasUnsavedChanges {
   readonly filteredVariables = computed(() => {
     const text = normalize(this.filter());
     const mode = this.modeFilter();
+    const dimension = this.dimensionFilter();
     return this.variables().filter((variable) => {
+      if (dimension !== 'ALL' && variable.config.dimension !== dimension) {
+        return false;
+      }
       if (mode === 'UNCONFIGURED' && !variable.isUnconfigured) {
         return false;
       }
@@ -147,7 +192,65 @@ export class RecipeTemplatePage implements OnInit, HasUnsavedChanges {
     });
   });
 
-  readonly preview = computed(() => previewVariableSet(this.variables(), this.rows()));
+  /** Número de variables de cada dimensión, para el resumen y el filtro. */
+  readonly dimensionSummary = computed(() =>
+    [...dimensionCounts(this.variables()).entries()].sort(([a], [b]) => a - b),
+  );
+
+  /** Dimensiones con alguna variable que llega a la máquina (siempre la 1). */
+  readonly layoutDimensions = computed(() => usedDimensions(this.variables()));
+
+  /** La dimensión que se edita en «Disposición» (la 1 si la elegida se ha quedado vacía). */
+  readonly currentDimension = computed(() =>
+    this.layoutDimensions().includes(this.activeDimension()) ? this.activeDimension() : 1,
+  );
+
+  /** Nombres de dimensión escritos por el administrador, para los selectores de las filas. */
+  readonly dimensionNames = computed<Record<number, string>>(() =>
+    Object.fromEntries(
+      Object.entries(this.dimensionDrafts())
+        .filter(
+          ([number, draft]) =>
+            draft.name.trim() !== '' && draft.name.trim() !== defaultDimensionName(Number(number)),
+        )
+        .map(([number, draft]) => [Number(number), draft.name.trim()]),
+    ),
+  );
+
+  readonly titleVariables = computed(
+    () =>
+      new Set(
+        Object.values(this.dimensionDrafts())
+          .map((draft) => draft.titleVariable)
+          .filter((name): name is string => name !== null),
+      ),
+  );
+
+  readonly shownNames = computed(() =>
+    this.filteredVariables().map((variable) => variable.signalVariableName),
+  );
+  readonly allShownSelected = computed(
+    () =>
+      this.shownNames().length > 0 && this.shownNames().every((name) => this.selected().has(name)),
+  );
+  readonly someShownSelected = computed(
+    () => !this.allShownSelected() && this.shownNames().some((name) => this.selected().has(name)),
+  );
+  /**
+   * La barra de acciones solo tiene sentido en la pestaña «Variables», que es
+   * donde se marca la selección; la selección se conserva al cambiar de pestaña.
+   */
+  readonly showBulkBar = computed(
+    () => this.activeTab() === 'variables' && this.selected().size > 0,
+  );
+
+  readonly preview = computed(() =>
+    previewVariableSet(this.variables(), this.rows(), this.dimensionDrafts()),
+  );
+  readonly previewModel = computed(() => toFormModel(this.preview()));
+  /** Árbol de la vista previa: se rehace al cambiar la receta base y se puede tocar. */
+  readonly previewRoot = linkedSignal(() => previewDraft(this.previewModel()));
+  readonly previewStates = computed(() => flattenTree(this.previewModel(), this.previewRoot()));
 
   readonly lastSaved = computed(() => {
     const template = this.template();
@@ -190,6 +293,17 @@ export class RecipeTemplatePage implements OnInit, HasUnsavedChanges {
     );
   }
 
+  /** Errores de una dimensión en «Disposición»: los suyos y los de sus filas y elementos. */
+  dimensionErrorCount(dimension: number): number {
+    const errors = this.errors();
+    const rows = this.rows()[dimension] ?? [];
+    const rowErrors = rows.filter((row) => errors.rows[row.uid]).length;
+    const itemErrors = rows
+      .flatMap((row) => row.items)
+      .filter((item) => errors.items[item.uid]).length;
+    return (errors.dimensions[dimension]?.length ?? 0) + rowErrors + itemErrors;
+  }
+
   tabErrorCount(tab: Tab): number {
     if (tab === 'variables') {
       return this.variableErrors();
@@ -207,26 +321,61 @@ export class RecipeTemplatePage implements OnInit, HasUnsavedChanges {
     this.modeFilter.set((event.target as HTMLSelectElement).value as ModeFilter);
   }
 
+  onDimensionFilter(event: Event): void {
+    const value = (event.target as HTMLSelectElement).value;
+    this.dimensionFilter.set(value === 'ALL' ? 'ALL' : Number(value));
+  }
+
+  dimensionLabel(dimension: number): string {
+    if (dimension === 1) {
+      return 'Receta';
+    }
+    const fallback = defaultDimensionName(dimension);
+    const name = this.dimensionDrafts()[dimension]?.name.trim();
+    return name && name !== fallback ? `${fallback} · ${name}` : fallback;
+  }
+
   dotClass(mode: RecipeVariableMode): string {
     return `template-page__dot template-page__dot--${mode.toLowerCase().replace('_', '-')}`;
   }
 
-  /** Aplica el cambio y mantiene la disposición: la que pasa a visible se coloca al final; la que se oculta, se quita. */
+  /**
+   * Aplica el cambio y mantiene la disposición: la que pasa a visible se coloca
+   * al final de la cuadrícula de su dimensión; la que se oculta, se quita; la que
+   * cambia de dimensión, se mueve. Marcar una variable de bucle desmarca la que
+   * hubiera en su dimensión, con un aviso.
+   */
   updateVariable(next: RecipeTemplateVariable): void {
     const previous = this.variables().find(
       (variable) => variable.signalVariableName === next.signalVariableName,
     );
-    this.variables.update((variables) =>
-      variables.map((variable) =>
-        variable.signalVariableName === next.signalVariableName ? next : variable,
-      ),
-    );
-    if (previous && isVisibleMode(previous.config.mode) !== isVisibleMode(next.config.mode)) {
-      this.rows.update((rows) =>
-        isVisibleMode(next.config.mode)
-          ? placeVariable(rows, next.signalVariableName)
-          : removeVariable(rows, next.signalVariableName),
+    let replaced: RecipeTemplateVariable | undefined;
+    if (next.config.repeatsDimension && !previous?.config.repeatsDimension) {
+      replaced = this.variables().find(
+        (variable) =>
+          variable.signalVariableName !== next.signalVariableName &&
+          variable.config.repeatsDimension &&
+          variable.config.dimension === next.config.dimension,
       );
+    }
+    this.variables.update((variables) =>
+      variables.map((variable) => {
+        if (variable.signalVariableName === next.signalVariableName) {
+          return next;
+        }
+        return variable.signalVariableName === replaced?.signalVariableName
+          ? { ...variable, config: { ...variable.config, repeatsDimension: false } }
+          : variable;
+      }),
+    );
+    if (previous) {
+      this.rows.update((rows) => syncPlacement(rows, previous, next));
+    }
+    if (replaced) {
+      this.toasts.show({
+        type: 'info',
+        message: `«${this.labelOf(replaced)}» ya no repite la dimensión ${next.config.dimension + 1}: ahora la repite «${this.labelOf(next)}».`,
+      });
     }
     this.clearServerErrors();
   }
@@ -235,10 +384,162 @@ export class RecipeTemplatePage implements OnInit, HasUnsavedChanges {
     return this.errors().variables[variable.signalVariableName];
   }
 
+  conditionErrorsOf(variable: RecipeTemplateVariable) {
+    return this.errors().conditions[variable.signalVariableName];
+  }
+
+  candidatesOf(variable: RecipeTemplateVariable): RecipeTemplateVariable[] {
+    return conditionCandidatesFor(this.variables(), variable);
+  }
+
+  // --- Selección múltiple ---
+
+  /** Marca o desmarca una variable; con Mayúsculas, todo el rango desde la última pulsada. */
+  toggleSelection(name: string, shiftKey: boolean): void {
+    const shown = this.shownNames();
+    const next = new Set(this.selected());
+    const select = !next.has(name);
+    const from = this.lastToggled ? shown.indexOf(this.lastToggled) : -1;
+    const to = shown.indexOf(name);
+    if (shiftKey && from >= 0 && to >= 0) {
+      for (const entry of shown.slice(Math.min(from, to), Math.max(from, to) + 1)) {
+        if (select) {
+          next.add(entry);
+        } else {
+          next.delete(entry);
+        }
+      }
+    } else if (select) {
+      next.add(name);
+    } else {
+      next.delete(name);
+    }
+    this.lastToggled = name;
+    this.selected.set(next);
+  }
+
+  /** Casilla de la cabecera: selecciona las que se muestran o, si ya lo están, las quita. */
+  toggleShown(): void {
+    const next = new Set(this.selected());
+    const deselect = this.allShownSelected();
+    for (const name of this.shownNames()) {
+      if (deselect) {
+        next.delete(name);
+      } else {
+        next.add(name);
+      }
+    }
+    this.selected.set(next);
+  }
+
+  clearSelection(): void {
+    this.selected.set(new Set());
+    this.lastToggled = null;
+  }
+
+  /** Aplica el resultado de una acción en bloque y ofrece deshacerla. */
+  onBulkApplied({ action, result }: BulkApplied): void {
+    if (result.previous.length === 0) {
+      return;
+    }
+    this.applyBulkResult(result.previous, result.variables);
+    this.toasts.show({
+      type: result.skipped.length > 0 ? 'warning' : 'success',
+      message: `${action}. ${bulkSummary(result)}`,
+      action: { label: 'Deshacer', run: () => this.undoBulkAction(result) },
+    });
+  }
+
+  private undoBulkAction(result: BulkResult): void {
+    const current = this.variables();
+    const changed = result.previous
+      .map((previous) =>
+        current.find((variable) => variable.signalVariableName === previous.signalVariableName),
+      )
+      .filter((variable): variable is RecipeTemplateVariable => variable !== undefined);
+    this.applyBulkResult(changed, undoBulk(current, result.previous));
+  }
+
+  /** Cambia las variables y mueve en la disposición las que cambian de dimensión o de visibilidad. */
+  private applyBulkResult(
+    before: readonly RecipeTemplateVariable[],
+    variables: RecipeTemplateVariable[],
+  ): void {
+    this.variables.set(variables);
+    this.rows.update((rows) =>
+      before.reduce((current, previous) => {
+        const next = variables.find(
+          (variable) => variable.signalVariableName === previous.signalVariableName,
+        );
+        return next ? syncPlacement(current, previous, next) : current;
+      }, rows),
+    );
+    this.clearServerErrors();
+  }
+
   // --- Disposición ---
 
+  selectDimension(dimension: number): void {
+    this.activeDimension.set(dimension);
+  }
+
+  currentRows(): EditorRow[] {
+    return this.rows()[this.currentDimension()] ?? [];
+  }
+
+  /** Variables de la dimensión que se edita (el editor coloca solo estas). */
+  currentVariables(): RecipeTemplateVariable[] {
+    return this.variables().filter(
+      (variable) => variable.config.dimension === this.currentDimension(),
+    );
+  }
+
   onRowsChange(rows: EditorRow[]): void {
-    this.rows.set(rows);
+    const dimension = this.currentDimension();
+    this.rows.update((current) => ({ ...current, [dimension]: rows }));
+    this.clearServerErrors();
+  }
+
+  dimensionName(dimension: number): string {
+    return this.dimensionDrafts()[dimension]?.name ?? defaultDimensionName(dimension);
+  }
+
+  dimensionTitleVariable(dimension: number): string | null {
+    return this.dimensionDrafts()[dimension]?.titleVariable ?? null;
+  }
+
+  /** Variables que pueden dar título a las subrecetas: visibles, de la dimensión y sin condiciones. */
+  titleCandidates(dimension: number): RecipeTemplateVariable[] {
+    return this.variables().filter(
+      (variable) =>
+        variable.config.dimension === dimension &&
+        isVisibleMode(variable.config.mode) &&
+        !variable.config.conditionGroups?.length,
+    );
+  }
+
+  onDimensionName(dimension: number, event: Event): void {
+    const name = (event.target as HTMLInputElement).value;
+    this.updateDraft(dimension, { name });
+  }
+
+  onDimensionTitle(dimension: number, event: Event): void {
+    const value = (event.target as HTMLSelectElement).value;
+    this.updateDraft(dimension, { titleVariable: value === '' ? null : value });
+  }
+
+  private updateDraft(
+    dimension: number,
+    changes: Partial<{ name: string; titleVariable: string | null }>,
+  ): void {
+    this.dimensionDrafts.update((drafts) => ({
+      ...drafts,
+      [dimension]: {
+        name: drafts[dimension]?.name ?? defaultDimensionName(dimension),
+        titleVariable: drafts[dimension]?.titleVariable ?? null,
+        ...changes,
+      },
+    }));
     this.clearServerErrors();
   }
 
@@ -248,15 +549,32 @@ export class RecipeTemplatePage implements OnInit, HasUnsavedChanges {
     this.device.set(device);
   }
 
-  previewValueOf(variable: RecipeVariable): RecipeValue | null {
-    const values = this.previewValues();
-    return variable.signalVariableName in values
-      ? values[variable.signalVariableName]
-      : initialValue(variable);
+  /** En la vista previa no se pide confirmación: bajar el bucle quita las últimas al momento. */
+  onPreviewValue(change: TreeValueChange): void {
+    const model = this.previewModel();
+    let root = setNodeValue(
+      model,
+      this.previewRoot(),
+      change.path,
+      change.variable.signalVariableName,
+      change.value,
+    );
+    const state = flattenTree(model, root).find(
+      (candidate) => candidate.path.join('.') === change.path.join('.'),
+    );
+    const count = state?.evaluation.repeat?.count ?? null;
+    if (count !== null && (state?.node.subrecipes.length ?? 0) > count) {
+      root = trimSubrecipes(root, change.path, count);
+    }
+    this.previewRoot.set(root);
   }
 
-  setPreviewValue(variable: RecipeVariable, value: RecipeValue | null): void {
-    this.previewValues.update((values) => ({ ...values, [variable.signalVariableName]: value }));
+  onPreviewTrim(request: { path: RecipePath; count: number }): void {
+    this.previewRoot.set(trimSubrecipes(this.previewRoot(), request.path, request.count));
+  }
+
+  onPreviewCopy(path: RecipePath): void {
+    this.previewRoot.set(copyPrevious(this.previewRoot(), path));
   }
 
   // --- Avisos ---
@@ -275,7 +593,7 @@ export class RecipeTemplatePage implements OnInit, HasUnsavedChanges {
     this.submitted.set(true);
     this.serverErrors.set(null);
     this.formError.set(null);
-    const errors = validateTemplateDraft(this.variables(), this.rows());
+    const errors = validateTemplateDraft(this.variables(), this.rows(), this.dimensionDrafts());
     if (variableErrorCount(errors) > 0 || layoutErrorCount(errors) > 0) {
       this.showFirstError(errors);
       return;
@@ -350,6 +668,14 @@ export class RecipeTemplatePage implements OnInit, HasUnsavedChanges {
     if (tab === 'variables') {
       this.filter.set('');
       this.modeFilter.set('ALL');
+      this.dimensionFilter.set('ALL');
+    } else {
+      const dimension = this.layoutDimensions().find(
+        (candidate) => this.dimensionErrorCount(candidate) > 0,
+      );
+      if (dimension !== undefined) {
+        this.activeDimension.set(dimension);
+      }
     }
     setTimeout(() => {
       const root = this.host.nativeElement;
@@ -384,17 +710,20 @@ export class RecipeTemplatePage implements OnInit, HasUnsavedChanges {
 
   private applyTemplate(template: RecipeTemplate): void {
     this.template.set(template);
-    this.variables.set(template.variables);
-    this.rows.set(toEditorRows(template.layout));
+    this.variables.set(template.variables.map(withDimensionDefaults));
+    const rows = toDimensionRows(template.layouts ?? []);
+    this.rows.set({ [1]: [], ...rows });
+    this.dimensionDrafts.set(toDimensionDrafts(template.dimensions ?? []));
+    this.activeDimension.set(1);
+    this.clearSelection();
     this.submitted.set(false);
     this.serverErrors.set(null);
     this.formError.set(null);
-    this.previewValues.set({});
     this.savedSnapshot = this.snapshot();
   }
 
   private request() {
-    return toTemplateRequest(this.variables(), this.rows());
+    return toTemplateRequest(this.variables(), this.rows(), this.dimensionDrafts());
   }
 
   private snapshot(): string {

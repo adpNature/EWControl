@@ -1,11 +1,16 @@
 import { Column, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
 import { Machine } from './machine.entity';
-import type { RecipeLayout, RecipeVariableConfig } from './recipe-template.vo';
+import type {
+  RecipeDimensionLayout,
+  RecipeDimensionSettings,
+  StoredRecipeTemplateContent,
+} from './recipe-template.vo';
 
 /**
- * Receta base de una Machine (docs/specs/26-receta-base.md): configuración de
- * cada variable de receta y disposición del formulario de recetas. Como mucho
- * una por Machine; sin fila, se usa la receta base por defecto (no se guarda).
+ * Receta base de una Machine (docs/specs/26-receta-base.md y
+ * docs/specs/27-dimensiones-subrecetas.md): configuración de cada variable de
+ * receta, dimensiones repetidas y disposición del formulario de cada dimensión.
+ * Como mucho una por Machine; sin fila, se usa la receta base por defecto (no se guarda).
  */
 @Entity('recipe_templates')
 export class RecipeTemplate {
@@ -20,11 +25,15 @@ export class RecipeTemplate {
   @JoinColumn({ name: 'machine_id' })
   machine: Machine;
 
+  /** Las guardadas antes de la spec 27 no llevan `dimension` ni condiciones: se completan al leerlas. */
   @Column({ type: 'jsonb' })
-  variables: RecipeVariableConfig[];
+  variables: StoredRecipeTemplateContent['variables'];
+
+  @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
+  dimensions: RecipeDimensionSettings[];
 
   @Column({ type: 'jsonb' })
-  layout: RecipeLayout;
+  layouts: RecipeDimensionLayout[];
 
   /** Sube en cada guardado, para detectar ediciones simultáneas. La por defecto es la 0. */
   @Column({ type: 'int', default: 1 })

@@ -129,6 +129,7 @@ describe('RecipeFormPage (docs/specs/25-recetas.md)', () => {
         { signalVariableName: 'xSentidoCabezal', value: true },
         { signalVariableName: 'sNombre', value: '' },
       ],
+      subrecipes: [],
     });
     expect(toasts.show).toHaveBeenCalledWith({
       type: 'success',
@@ -251,7 +252,7 @@ describe('RecipeFormPage (docs/specs/25-recetas.md)', () => {
         ...RECIPE,
         isComplete: false,
         values: RECIPE.values.slice(1),
-        missingVariables: ['rEspiras'],
+        missingVariables: [{ path: [], signalVariableName: 'rEspiras' }],
         staleValues: [
           { signalVariableName: 'rBorrada', value: 1, reason: 'NOT_A_RECIPE_VARIABLE' },
         ],
@@ -259,7 +260,7 @@ describe('RecipeFormPage (docs/specs/25-recetas.md)', () => {
     );
     await renderPage({ recipeId: 'recipe-1' });
 
-    expect(await screen.findByText(/Sin valor:/)).toHaveTextContent('Sin valor: rEspiras.');
+    expect(await screen.findByText('rEspiras: sin valor.')).toBeInTheDocument();
     expect(screen.getByText('rBorrada: ya no es una variable de la receta.')).toBeInTheDocument();
   });
 
@@ -336,18 +337,21 @@ describe('RecipeFormPage con receta base (docs/specs/26-receta-base.md)', () => 
     excludedCount: 0,
     hiddenCount: 2,
     isTemplateValid: true,
-    layout: {
-      rows: [
-        { items: [{ type: 'TITLE', span: 12, text: 'Bobinado' }] },
-        {
-          items: [
-            { type: 'VARIABLE', span: 6, signalVariableName: 'rEspiras' },
-            { type: 'VARIABLE', span: 6, signalVariableName: 'xSentidoCabezal' },
-          ],
-        },
-        { items: [{ type: 'VARIABLE', span: 12, signalVariableName: 'iModo' }] },
-      ],
-    },
+    layouts: [
+      {
+        dimension: 1,
+        rows: [
+          { items: [{ type: 'TITLE', span: 12, text: 'Bobinado' }] },
+          {
+            items: [
+              { type: 'VARIABLE', span: 6, signalVariableName: 'rEspiras' },
+              { type: 'VARIABLE', span: 6, signalVariableName: 'xSentidoCabezal' },
+            ],
+          },
+          { items: [{ type: 'VARIABLE', span: 12, signalVariableName: 'iModo' }] },
+        ],
+      },
+    ],
   };
 
   let recipesApi: Record<string, ReturnType<typeof vi.fn>>;
@@ -421,6 +425,7 @@ describe('RecipeFormPage con receta base (docs/specs/26-receta-base.md)', () => 
         { signalVariableName: 'rEspiras', value: 100 },
         { signalVariableName: 'iModo', value: 1 },
       ],
+      subrecipes: [],
     });
   });
 
@@ -441,12 +446,17 @@ describe('RecipeFormPage con receta base (docs/specs/26-receta-base.md)', () => 
           { signalVariableName: 'rEspiras', value: 350 },
           { signalVariableName: 'iModo', value: 0 },
         ],
-        ignoredValues: [{ signalVariableName: 'sNombre', value: 'B120' }],
-        effectiveValues: [
-          { signalVariableName: 'rEspiras', value: 350, source: 'RECIPE' },
-          { signalVariableName: 'xSentidoCabezal', value: true, source: 'FIXED' },
-          { signalVariableName: 'xOculta', value: false, source: 'FIXED' },
+        ignoredValues: [
+          { path: [], signalVariableName: 'sNombre', value: 'B120', reason: 'NOT_EDITABLE' },
         ],
+        effectiveValues: {
+          values: [
+            { signalVariableName: 'rEspiras', value: 350, source: 'RECIPE' },
+            { signalVariableName: 'xSentidoCabezal', value: true, source: 'FIXED' },
+            { signalVariableName: 'xOculta', value: false, source: 'FIXED' },
+          ],
+          subrecipes: [],
+        },
       }),
     );
     await renderPage('recipe-1');
@@ -455,5 +465,195 @@ describe('RecipeFormPage con receta base (docs/specs/26-receta-base.md)', () => 
     expect(screen.getByText('Lo que llegaría a la máquina')).toBeInTheDocument();
     expect(screen.getByText('350 vueltas')).toBeInTheDocument();
     expect(screen.getByText('xOculta')).toBeInTheDocument();
+  });
+});
+
+describe('RecipeFormPage con subrecetas (docs/specs/27-dimensiones-subrecetas.md)', () => {
+  const TREE_VARIABLES: RecipeVariableSet = {
+    category: { id: 'cat', name: 'Programación para la receta' },
+    variables: [
+      {
+        signalVariableName: 'iTipo',
+        dataType: 'Int16',
+        comment: null,
+        min: null,
+        max: null,
+        mode: 'EDITABLE',
+        label: 'Tipo',
+        options: [
+          { value: 0, label: 'A' },
+          { value: 2, label: 'C' },
+        ],
+        defaultValue: 2,
+      },
+      {
+        signalVariableName: 'iNumBobinados',
+        dataType: 'Int16',
+        comment: null,
+        min: 1,
+        max: 10,
+        mode: 'EDITABLE',
+        label: 'Bobinados',
+        defaultValue: 2,
+        repeatsDimension: true,
+      },
+      {
+        signalVariableName: 'sNombreBobinado',
+        dataType: 'String',
+        comment: null,
+        min: null,
+        max: null,
+        mode: 'EDITABLE',
+        label: 'Nombre del bobinado',
+        dimension: 2,
+      },
+      {
+        signalVariableName: 'rEspiras',
+        dataType: 'Float',
+        comment: null,
+        min: 0,
+        max: 100,
+        mode: 'EDITABLE',
+        label: 'Espiras',
+        dimension: 2,
+        defaultValue: 3,
+        conditionGroups: [
+          { conditions: [{ signalVariableName: 'iTipo', operator: 'EQUALS', value: 2 }] },
+        ],
+      },
+    ],
+    excludedCount: 0,
+    dimensions: [
+      { number: 1, name: null, titleVariable: null, repeatVariable: 'iNumBobinados' },
+      { number: 2, name: 'Bobinado', titleVariable: 'sNombreBobinado', repeatVariable: null },
+    ],
+    layouts: [],
+    isTemplateValid: true,
+  };
+
+  let recipesApi: Record<string, ReturnType<typeof vi.fn>>;
+
+  beforeEach(() => {
+    recipesApi = {
+      variables: vi.fn().mockReturnValue(of(TREE_VARIABLES)),
+      get: vi.fn().mockReturnValue(of(RECIPE)),
+      create: vi.fn().mockReturnValue(of(RECIPE)),
+      update: vi.fn().mockReturnValue(of(RECIPE)),
+    };
+  });
+
+  async function renderPage() {
+    const result = await render(RecipeFormPage, {
+      providers: [
+        provideRouter([]),
+        { provide: RecipesApiService, useValue: recipesApi },
+        { provide: ToastService, useValue: { show: vi.fn() } },
+        { provide: LocalStorageService, useValue: { getItem: vi.fn(), setItem: vi.fn() } },
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            snapshot: {
+              paramMap: convertToParamMap({ machineId: 'machine-1' }),
+              queryParamMap: convertToParamMap({}),
+            },
+          },
+        },
+      ],
+    });
+    vi.spyOn(result.fixture.debugElement.injector.get(Router), 'navigate').mockResolvedValue(true);
+    return result;
+  }
+
+  it('pagina los bobinados, aplica las condiciones en vivo y envía el árbol (criterios 5 y 6)', async () => {
+    await renderPage();
+
+    const pager = await screen.findByRole('navigation', { name: 'Bobinados' });
+    expect(pager).toHaveTextContent('Bobinado 1 de 2');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Nombre del bobinado' }), 'Primario');
+    expect(screen.getByRole('heading', { name: 'Bobinado 1 · Primario' })).toBeInTheDocument();
+    expect(screen.getByRole('spinbutton', { name: 'Espiras' })).toHaveValue(3);
+
+    // Los botones de cada página solo se ven desde `md`; «Siguiente» está siempre.
+    await userEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
+    expect(pager).toHaveTextContent('Bobinado 2 de 2');
+    expect(
+      screen.getByRole('button', { name: 'Bobinado 2, completa', hidden: true }),
+    ).toHaveAttribute('aria-current', 'page');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Nombre del bobinado' }), 'B');
+
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Tipo' }), '0');
+    expect(screen.queryByRole('spinbutton', { name: 'Espiras' })).not.toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText('Título'), 'Nueva');
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+
+    expect(recipesApi['create']).toHaveBeenCalledWith('machine-1', {
+      title: 'Nueva',
+      description: null,
+      values: [
+        { signalVariableName: 'iTipo', value: 0 },
+        { signalVariableName: 'iNumBobinados', value: 2 },
+      ],
+      subrecipes: [
+        { values: [{ signalVariableName: 'sNombreBobinado', value: 'Primario' }], subrecipes: [] },
+        { values: [{ signalVariableName: 'sNombreBobinado', value: 'B' }], subrecipes: [] },
+      ],
+    });
+  });
+
+  it('subir el bucle crea bobinados y bajarlo pide confirmación al salir del campo', async () => {
+    await renderPage();
+    const bobinados = await screen.findByRole('spinbutton', { name: 'Bobinados' });
+
+    await userEvent.clear(bobinados);
+    await userEvent.type(bobinados, '3');
+    expect(screen.getByRole('navigation', { name: 'Bobinados' })).toHaveTextContent(
+      'Bobinado 1 de 3',
+    );
+
+    await userEvent.clear(bobinados);
+    await userEvent.type(bobinados, '1');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await userEvent.tab();
+
+    expect(
+      await screen.findByText('Se descartarán Bobinado 2 y Bobinado 3, con lo que contienen.'),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+
+    expect(screen.getByRole('spinbutton', { name: 'Bobinados' })).toHaveValue(3);
+    expect(screen.getByRole('navigation', { name: 'Bobinados' })).toHaveTextContent(
+      'Bobinado 1 de 3',
+    );
+
+    await userEvent.clear(bobinados);
+    await userEvent.type(bobinados, '1');
+    await userEvent.tab();
+    await userEvent.click(await screen.findByRole('button', { name: 'Descartar' }));
+    expect(screen.queryByRole('navigation', { name: 'Bobinados' })).toHaveTextContent(
+      'Bobinado 1 de 1',
+    );
+  });
+
+  it('los errores del Backend con ruta marcan la página del bobinado (criterio 7)', async () => {
+    recipesApi['create'].mockReturnValue(
+      throwError(() => ({
+        status: 400,
+        code: 'INVALID_RECIPE_VALUES',
+        message: '',
+        details: [{ path: [1], signalVariableName: 'sNombreBobinado', reason: 'TOO_LONG' }],
+      })),
+    );
+    await renderPage();
+    await userEvent.type(await screen.findByLabelText('Título'), 'Nueva');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+
+    expect(
+      await screen.findByRole('button', { name: 'Bobinado 2, con errores', hidden: true }),
+    ).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('navigation', { name: 'Bobinados' })).toHaveTextContent(
+      'Bobinado 2 de 2',
+    );
   });
 });

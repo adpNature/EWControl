@@ -1,16 +1,17 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   type BooleanLabels,
-  computeTemplateImpact,
-  type RecipeLayout,
+  conditionCandidates,
+  type RecipeDimensionLayout,
+  type RecipeDimensionSettings,
   type RecipeTemplateContent,
   type RecipeVariableConfig,
   resolveRecipeTemplate,
   type StaleTemplateConfig,
   suggestFromComment,
-  type TemplateImpact,
   validateTemplateContent,
 } from '../../entities/recipe-template.vo';
+import { computeTemplateImpact, type TemplateImpact } from '../../entities/recipe-tree.vo';
 import type { RecipeOption } from '../../entities/recipe.vo';
 import { CLOCK, type IClock } from '../history/ports/clock.port';
 import { type IUnitOfWork, UNIT_OF_WORK } from '../seed-demo-environment/ports/unit-of-work.port';
@@ -29,7 +30,7 @@ import {
 } from './recipe-access.resolver';
 import type { RecipeMachineRef } from './recipes.use-cases';
 
-/** Una variable de receta en la pantalla de la receta base (spec 26, `GET …/recipe-template`). */
+/** Una variable de receta en la pantalla de la receta base (specs 26 y 27, `GET …/recipe-template`). */
 export type RecipeTemplateVariableView = {
   signalVariableName: string;
   dataType: string;
@@ -39,6 +40,8 @@ export type RecipeTemplateVariableView = {
   isUnconfigured: boolean;
   suggestedOptions: RecipeOption[] | null;
   suggestedBooleanLabels: BooleanLabels | null;
+  /** Variables a las que puede referirse una condición suya (spec 27). */
+  conditionCandidates: string[];
   config: Omit<RecipeVariableConfig, 'signalVariableName'>;
 };
 
@@ -49,7 +52,10 @@ export type RecipeTemplateView = {
   updatedAt: Date | null;
   updatedByEmail: string | null;
   variables: RecipeTemplateVariableView[];
-  layout: RecipeLayout;
+  /** Nombre y variable de título de cada dimensión repetida (spec 27). */
+  dimensions: RecipeDimensionSettings[];
+  /** Disposición de cada dimensión con variables visibles (spec 27). */
+  layouts: RecipeDimensionLayout[];
   removedVariables: string[];
   staleConfig: StaleTemplateConfig[];
   excludedCount: number;
@@ -136,9 +142,9 @@ export class PreviewRecipeTemplateImpactUseCase {
       const proposed = resolveRecipeTemplate(input.content, resolved.variableSet.variables);
       const recipes = await this.recipes.listAllByMachine(resolved.machine.id, ctx);
       return computeTemplateImpact(
-        recipes,
-        resolved.template.editableRules,
-        proposed.editableRules,
+        recipes.map((recipe) => ({ ...recipe, subrecipes: recipe.subrecipes ?? [] })),
+        resolved.template,
+        proposed,
       );
     });
   }
@@ -168,9 +174,8 @@ function toTemplateView({
     updatedAt: storedTemplate?.updatedAt ?? null,
     updatedByEmail: storedTemplate?.updatedByEmail ?? null,
     variables: variableSet.variables.map((variable) => {
-      const config: Partial<RecipeVariableConfig> = {
-        ...(configs.get(variable.signalVariableName) as RecipeVariableConfig),
-      };
+      const fullConfig = configs.get(variable.signalVariableName) as RecipeVariableConfig;
+      const config: Partial<RecipeVariableConfig> = { ...fullConfig };
       delete config.signalVariableName;
       const suggestion = suggestFromComment(variable.comment, variable.dataType);
       return {
@@ -182,10 +187,12 @@ function toTemplateView({
         isUnconfigured: unconfigured.has(variable.signalVariableName),
         suggestedOptions: suggestion.options,
         suggestedBooleanLabels: suggestion.booleanLabels,
+        conditionCandidates: conditionCandidates(fullConfig, template.configs),
         config: config as RecipeTemplateVariableView['config'],
       };
     }),
-    layout: template.layout,
+    dimensions: template.dimensionSettings,
+    layouts: template.layouts,
     removedVariables: template.removedVariables,
     staleConfig: template.staleConfig,
     excludedCount: variableSet.excludedCount,
